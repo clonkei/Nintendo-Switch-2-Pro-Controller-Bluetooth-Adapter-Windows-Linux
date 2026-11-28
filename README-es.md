@@ -37,8 +37,6 @@ dotnet publish Codigo/MandoDirecto.csproj -c Release -r win-x64 --self-contained
 
 Cuando termine, abre **MandoDirecto.exe** desde la carpeta **Programa**. Conserva juntos los archivos de esa carpeta.
 
-**Desde un ZIP ya compilado.** Si hay un ZIP de Windows en las descargas de la versión, extráelo e instala [.NET Runtime 10 x64](https://dotnet.microsoft.com/es-es/download/dotnet/10.0) si Windows lo solicita. Abre **MandoDirecto.exe** en la carpeta extraída y conserva juntos el ejecutable y sus DLL.
-
 ### 3. Conecta el mando y pruébalo en Steam
 
 1. Cierra la versión anterior de Mando Directo y cualquier otra aplicación que esté usando el mando. Desenchufa su cable USB.
@@ -58,7 +56,7 @@ La vibración con el mando físico está confirmada en Steam con el perfil Ninte
 
 ## Linux
 
-**Estado: Not tested.** La versión de Linux se incluye en la publicación, pero queda pendiente probar la conexión, la detección en Steam y la vibración con un mando físico en Linux.
+**Estado: No testeado.** La versión de Linux se incluye en la publicación, pero queda pendiente probar la conexión, la detección en Steam y la vibración con un mando físico en Linux.
 
 Necesitas un PC con Bluetooth LE, BlueZ 5.55 o posterior en ejecución, Python 3.11 o posterior y Steam. La versión para Linux está en la carpeta **Linux** y crea un mando virtual con el mapeo de Xbox 360. Los botones, la cruceta, las palancas y los gatillos digitales usan el mismo mapeo que en Windows.
 

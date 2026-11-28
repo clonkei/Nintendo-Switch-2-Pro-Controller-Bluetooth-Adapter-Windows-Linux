@@ -4,13 +4,13 @@
 
 Choose the instructions for [Windows 11](#windows-11) or [Linux](#linux).
 
-Mando Directo prints its version at startup. Run it with `--version` to check the version without connecting the controller. The `VERSION` file sets the version for both platforms.
+Mando Directo shows its version at startup. Run it with `--version` to check the version without connecting the controller. The `VERSION` file sets the version for both platforms.
 
 After the Bluetooth connection is established, Mando Directo requests a steady player 1 light.
 
 ## Windows 11
 
-Mando Directo connects to a Nintendo Switch 2 Pro Controller over Bluetooth. At startup, choose **1. Xbox 360 (ViGEmBus)** or **2. Nintendo Switch Pro (Vibepollo)**. Press **Enter** to select Xbox 360. Use `--xbox` or `--nintendo` to skip the menu.
+Mando Directo connects to a Nintendo Switch 2 Pro Controller with Bluetooth. At startup, choose **1. Xbox 360 (ViGEmBus)** or **2. Nintendo Switch Pro (Vibepollo)**. Press **Enter** to select Xbox 360. Use `--xbox` or `--nintendo` to skip the menu.
 
 ### 1. Install the driver for your chosen mode
 
@@ -32,12 +32,10 @@ You need Windows 11 x64 with Bluetooth enabled.
 **From source.** Clone the repository or extract the source ZIP. Install the [.NET 10 SDK for x64](https://dotnet.microsoft.com/en-us/download/dotnet/10.0) and run this PowerShell command from the project root, where the `VERSION` file is located:
 
 ```powershell
-dotnet publish Codigo/MandoDirecto.csproj -c Release -r win-x64 --self-contained false -o Programa
+dotnet publish Codigo/MandoDirecto.csproj -c Release -r win-x64 --self-contained false -o Program
 ```
 
-Once the build finishes, open **MandoDirecto.exe** from **Programa**. Keep the files in that folder together.
-
-**From a prebuilt ZIP.** If the release includes a Windows ZIP, extract it and install the [.NET 10 Runtime for x64](https://dotnet.microsoft.com/en-us/download/dotnet/10.0) if Windows prompts you. Open **MandoDirecto.exe** in the extracted folder and keep the executable and its DLLs together.
+Once the build finishes, open **MandoDirecto.exe** from **Program**. Keep the files in that folder together.
 
 ### 3. Connect the controller and test it in Steam
 
@@ -48,7 +46,7 @@ Once the build finishes, open **MandoDirecto.exe** from **Programa**. Keep the f
 
 In Xbox 360 mode, the physical Nintendo **B** button at the bottom acts as Xbox **A**. Both modes forward buttons, the D-pad, sticks and digital triggers, and receive vibration commands from games.
 
-Vibration on the physical controller has been confirmed in Steam with the Nintendo Switch Pro profile (Vibepollo).
+Vibration on the physical controller has been confirmed in Steam with the Nintendo Switch Pro profile (Vibepollo) Xbox 360 profile.
 
 ### If Steam does not detect the controller
 
