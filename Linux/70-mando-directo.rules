@@ -1,2 +1,0 @@
-# Da acceso al mando virtual a la sesión gráfica local activa.
-SUBSYSTEM=="input", KERNEL=="event*|js*", ATTRS{name}=="Mando Directo Xbox 360", TAG+="uaccess"

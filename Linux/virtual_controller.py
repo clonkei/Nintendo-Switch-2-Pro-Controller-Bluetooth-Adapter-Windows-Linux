@@ -1,0 +1,78 @@
+from localization import APPLICATION_NAME, text
+
+from evdev import AbsInfo, UInput, ecodes as e
+from evdev.uinput import UInputError
+
+
+# Map buttons by physical position, as on Windows.
+BUTTON_MAP = (
+    (2, e.BTN_SOUTH), (3, e.BTN_EAST), (0, e.BTN_WEST), (1, e.BTN_NORTH),
+    (11, e.BTN_TL), (10, e.BTN_TR), (8, e.BTN_START), (9, e.BTN_SELECT),
+    (22, e.BTN_MODE), (6, e.BTN_THUMBL), (12, e.BTN_THUMBR),
+)
+STICKS = (e.ABS_X, e.ABS_Y, e.ABS_RX, e.ABS_RY)
+TRIGGERS = (e.ABS_Z, e.ABS_RZ)
+DPAD = (e.ABS_HAT0X, e.ABS_HAT0Y)
+AXES = STICKS + TRIGGERS + DPAD
+
+
+def scale_axis(value):
+    offset = value - 2048
+    magnitude = max(0, abs(offset) - 120)
+    axis_range = 1928 if offset < 0 else 1927
+    scaled = magnitude * 32767 // axis_range
+    return -scaled if offset < 0 else scaled
+
+
+def open_controller():
+    capabilities = {
+        e.EV_KEY: [code for _, code in BUTTON_MAP],
+        e.EV_FF: [e.FF_RUMBLE],
+        e.EV_ABS: [
+            *((code, AbsInfo(0, -32767, 32767, 0, 0, 0)) for code in STICKS),
+            *((code, AbsInfo(0, 0, 255, 0, 0, 0)) for code in TRIGGERS),
+            *((code, AbsInfo(0, -1, 1, 0, 0, 0)) for code in DPAD),
+        ],
+    }
+    try:
+        # Xbox 360 identity and axes for SDL and Steam Input.
+        return UInput(capabilities, name=f"{APPLICATION_NAME} Xbox 360", bustype=e.BUS_USB,
+                      vendor=0x045E, product=0x028E, version=0x0114)
+    except (OSError, UInputError) as error:
+        raise OSError(text(f"Could not open /dev/uinput. Check permissions in README-en.md ({error}).",
+                           f"No se pudo abrir /dev/uinput. Revisa los permisos en README-es.md ({error}).")) from error
+
+
+class VirtualController:
+    def __init__(self, device):
+        self.device = device
+        self.buttons = 0
+        self.axes = (0,) * len(AXES)
+
+    def send(self, report):
+        buttons, ix, iy, dx, dy = report
+        # Linux stick Y axes are positive downward.
+        axes = (
+            scale_axis(ix), -scale_axis(iy), scale_axis(dx), -scale_axis(dy),
+            255 if buttons & (1 << 23) else 0,
+            255 if buttons & (1 << 7) else 0,
+            ((buttons >> 18) & 1) - ((buttons >> 19) & 1),
+            ((buttons >> 16) & 1) - ((buttons >> 17) & 1),
+        )
+        changes = self.buttons ^ buttons
+        if changes == 0 and axes == self.axes:
+            return
+
+        wrote = False
+        for bit, code in BUTTON_MAP:
+            if changes & (1 << bit):
+                self.device.write(e.EV_KEY, code, (buttons >> bit) & 1)
+                wrote = True
+        for code, previous, value in zip(AXES, self.axes, axes):
+            if previous != value:
+                self.device.write(e.EV_ABS, code, value)
+                wrote = True
+        if wrote:
+            self.device.syn()
+        self.buttons = buttons
+        self.axes = axes

@@ -1,7 +1,7 @@
 # Compilación y publicación local
 [Bb]in/
 [Oo]bj/
-/Programa/
+/Program/
 
 # Visual Studio y configuración local
 .vs/

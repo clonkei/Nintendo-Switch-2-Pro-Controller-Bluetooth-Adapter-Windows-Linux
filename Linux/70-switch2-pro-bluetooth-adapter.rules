@@ -1,0 +1,2 @@
+# Grant the active local graphical session access to the virtual controller.
+SUBSYSTEM=="input", KERNEL=="event*|js*", ATTRS{name}=="Nintendo Switch 2 Pro Controller Bluetooth Adapter Windows-Linux Xbox 360", TAG+="uaccess"

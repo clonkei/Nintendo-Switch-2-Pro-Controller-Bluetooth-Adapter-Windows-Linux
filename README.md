@@ -1,4 +1,4 @@
-# Mando Directo for Steam
+# Nintendo Switch 2 Pro Controller Bluetooth Adapter Windows-Linux
 
 Connect a Nintendo Switch 2 Pro Controller over Bluetooth and use it on Steam.
 

@@ -1,0 +1,77 @@
+using static UiText;
+using System.Buffers.Binary;
+using System.Security.Cryptography;
+
+internal static class NintendoProtocol
+{
+    public static readonly Guid RumbleCharacteristic = new("cc483f51-9258-427d-a939-630c31f72b05");
+
+    public static byte[] RumblePacket(int sequence, byte strong, byte weak)
+    {
+        // Two actuators, each with three samples containing two frequency bands.
+        const ulong highFrequency = 0x187;
+        const ulong lowFrequency = 0x112;
+        const int maxAmplitude = 450;
+        ulong highAmplitude = (ulong)((weak * maxAmplitude + 127) / 255);
+        ulong lowAmplitude = (ulong)((strong * maxAmplitude + 127) / 255);
+        ulong sample = highFrequency | (highAmplitude << 10) | (lowFrequency << 20) | (lowAmplitude << 30);
+
+        var data = new byte[33];
+        data[1] = data[17] = (byte)(0x50 | (sequence & 15));
+        for (int i = 0; i < 5; i++)
+        {
+            byte value = (byte)(sample >> (8 * i));
+            data[2 + i] = data[7 + i] = data[12 + i] =
+                data[18 + i] = data[23 + i] = data[28 + i] = value;
+        }
+        return data;
+    }
+
+    public static bool IsProController2(ReadOnlySpan<byte> data) =>
+        data.Length >= 16 &&
+        BinaryPrimitives.ReadUInt32LittleEndian(data[3..]) == 0x2069057E;
+
+    public static ControllerReport Parse(ReadOnlySpan<byte> data) => new(
+        BinaryPrimitives.ReadUInt32LittleEndian(data[4..]),
+        data[10] | (data[11] & 15) << 8, data[11] >> 4 | data[12] << 4,
+        data[13] | (data[14] & 15) << 8, data[14] >> 4 | data[15] << 4);
+
+    public static byte[] CommandPacket(byte command, byte step, byte[] payload) =>
+        [command, 0x91, 1, step, 0, (byte)payload.Length, 0, 0, .. payload];
+
+    public static async Task RegisterAsync(ulong address, Func<byte, byte, byte[], Task<byte[]>> send)
+    {
+        const byte register = 0x15;
+        var host = new byte[14];
+        host[1] = 2;
+        byte[] addressBytes = new byte[8];
+        BinaryPrimitives.WriteUInt64LittleEndian(addressBytes, address);
+        addressBytes.AsSpan(0, 6).CopyTo(host.AsSpan(2));
+        // Advertise the same adapter for both host roles.
+        addressBytes.AsSpan(0, 6).CopyTo(host.AsSpan(8));
+
+        Validate(await send(register, 1, host), 9);
+        byte[] fragment = RandomNumberGenerator.GetBytes(16);
+        byte[] response = Validate(await send(register, 4, [0, .. fragment]), 17);
+        byte[] challenge = RandomNumberGenerator.GetBytes(16);
+        byte[] confirmation = Validate(await send(register, 2, [0, .. challenge]), 17);
+        for (int i = 0; i < fragment.Length; i++)
+            fragment[i] ^= response[i + 1];
+
+        using var aes = Aes.Create();
+        Array.Reverse(fragment);
+        aes.Key = fragment;
+        Array.Reverse(challenge);
+        if (!CryptographicOperations.FixedTimeEquals(aes.EncryptEcb(challenge, PaddingMode.None), confirmation.AsSpan(1, 16)))
+            throw new IOException(T("The controller did not confirm pairing.", "El mando no confirmó la sincronización."));
+
+        Validate(await send(register, 3, [0]), 1);
+    }
+
+    private static byte[] Validate(byte[] response, int length)
+    {
+        if (response.Length < length || response[0] != 1)
+            throw new IOException(T("The controller rejected pairing. Press SYNC again.", "El mando rechazó la sincronización. Vuelve a pulsar SYNC."));
+        return response;
+    }
+}
