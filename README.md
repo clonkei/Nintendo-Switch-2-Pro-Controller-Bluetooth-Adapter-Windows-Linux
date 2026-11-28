@@ -9,3 +9,9 @@ Connect a Nintendo Switch 2 Pro Controller with Bluetooth and use it on Steam.
 
 - [English guide](README-en.md)
 - [Guía en español](README-es.md)
+
+## License / Licencia
+
+The project is available under the [MIT License](LICENSE). Malicious use is discouraged. Third-party dependencies and drivers retain their own licenses.
+
+El proyecto está disponible bajo la [licencia MIT](LICENSE). Se desaconseja el uso malicioso. Las dependencias y los controladores de terceros conservan sus propias licencias.
