@@ -1,0 +1,4 @@
+bleak>=3.0.2,<4
+cryptography>=44
+dbus-fast>=2
+evdev>=1.7,<2

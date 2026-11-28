@@ -1,0 +1,14 @@
+# Compilación y publicación local
+[Bb]in/
+[Oo]bj/
+/Programa/
+
+# Visual Studio y configuración local
+.vs/
+*.user
+*.suo
+
+# Entornos y cachés de Python
+.venv/
+__pycache__/
+*.py[cod]
