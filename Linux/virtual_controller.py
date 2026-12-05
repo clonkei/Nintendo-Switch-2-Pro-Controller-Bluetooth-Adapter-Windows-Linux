@@ -1,3 +1,5 @@
+from math import hypot
+
 from localization import APPLICATION_NAME, text
 
 from evdev import AbsInfo, UInput, ecodes as e
@@ -14,12 +16,28 @@ STICKS = (e.ABS_X, e.ABS_Y, e.ABS_RX, e.ABS_RY)
 TRIGGERS = (e.ABS_Z, e.ABS_RZ)
 DPAD = (e.ABS_HAT0X, e.ABS_HAT0Y)
 AXES = STICKS + TRIGGERS + DPAD
+STICK_CENTER = 2048
+STICK_DEAD_ZONE = 120
+# Allow full movement before the stick reaches the limits of the raw range.
+LEFT_STICK_FULL_TILT = 1750
+
+
+def scale_left_stick(raw_x, raw_y):
+    x = raw_x - STICK_CENTER
+    y = raw_y - STICK_CENTER
+    radius = hypot(x, y)
+    if radius <= STICK_DEAD_ZONE:
+        return 0, 0
+
+    magnitude = min(radius, LEFT_STICK_FULL_TILT) - STICK_DEAD_ZONE
+    scale = magnitude * 32767 / ((LEFT_STICK_FULL_TILT - STICK_DEAD_ZONE) * radius)
+    return round(x * scale), round(y * scale)
 
 
 def scale_axis(value):
-    offset = value - 2048
-    magnitude = max(0, abs(offset) - 120)
-    axis_range = 1928 if offset < 0 else 1927
+    offset = value - STICK_CENTER
+    magnitude = max(0, abs(offset) - STICK_DEAD_ZONE)
+    axis_range = (STICK_CENTER if offset < 0 else 4095 - STICK_CENTER) - STICK_DEAD_ZONE
     scaled = magnitude * 32767 // axis_range
     return -scaled if offset < 0 else scaled
 
@@ -51,9 +69,10 @@ class VirtualController:
 
     def send(self, report):
         buttons, ix, iy, dx, dy = report
+        left_x, left_y = scale_left_stick(ix, iy)
         # Linux stick Y axes are positive downward.
         axes = (
-            scale_axis(ix), -scale_axis(iy), scale_axis(dx), -scale_axis(dy),
+            left_x, -left_y, scale_axis(dx), -scale_axis(dy),
             255 if buttons & (1 << 23) else 0,
             255 if buttons & (1 << 7) else 0,
             ((buttons >> 18) & 1) - ((buttons >> 19) & 1),

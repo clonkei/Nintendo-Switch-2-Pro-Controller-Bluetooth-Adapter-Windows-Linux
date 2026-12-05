@@ -21,7 +21,7 @@ internal sealed class VibepolloVirtualController : IVirtualController
     private readonly byte[] input = Request(28);
     private readonly CancellationTokenSource stop = new();
     private readonly Task listenTask;
-    private XboxState? previous;
+    private ControllerState? previous;
 
     private VibepolloVirtualController(SafeFileHandle device, uint id, Action<byte, byte> rumbleCallback)
     {
@@ -81,7 +81,7 @@ internal sealed class VibepolloVirtualController : IVirtualController
 
     public void Submit(ControllerReport report)
     {
-        var state = XboxState.From(report);
+        var state = ControllerState.From(report);
         if (state == previous)
             return;
 

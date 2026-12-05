@@ -6,7 +6,7 @@ using Nefarius.ViGEm.Client.Targets;
 internal sealed class XboxVirtualController(ViGEmClient client, Action<byte, byte> rumbleCallback) : IVirtualController
 {
     private IXbox360Controller? controller;
-    private XboxState? previous;
+    private ControllerState? previous;
 
     public static XboxVirtualController Open(Action<byte, byte> rumbleCallback)
     {
@@ -22,7 +22,7 @@ internal sealed class XboxVirtualController(ViGEmClient client, Action<byte, byt
 
     public void Submit(ControllerReport report)
     {
-        var state = XboxState.From(report);
+        var state = ControllerState.From(report);
         if (state == previous)
             return;
 
