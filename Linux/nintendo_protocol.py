@@ -6,16 +6,19 @@ from localization import text
 
 
 def advertised_host(data):
+    """Read the registered Bluetooth adapter from a compatible controller advertisement."""
     if len(data) < 16 or data[3:7] != b"\x7e\x05\x69\x20":
         return None
     return int.from_bytes(data[10:16], "little")
 
 
 def command_packet(command, step, payload):
+    """Build a Nintendo command with its header and payload."""
     return bytes((command, 0x91, 1, step, 0, len(payload), 0, 0)) + payload
 
 
 def parse_report(data):
+    """Unpack the button mask and four 12-bit stick coordinates from a report."""
     buttons = struct.unpack_from("<I", data, 4)[0]
     left = int.from_bytes(data[10:13], "little")
     right = int.from_bytes(data[13:16], "little")
@@ -29,6 +32,7 @@ def validate(response, length):
 
 
 async def register(address, send):
+    """Register the local adapter and verify the controller's pairing challenge."""
     from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
     register_command = 0x15

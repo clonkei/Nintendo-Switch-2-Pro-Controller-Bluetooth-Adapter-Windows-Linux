@@ -1,5 +1,8 @@
 using static UiText;
 
+/// <summary>
+/// Handles interactive choices and watches for the keyboard shortcut that resets preferences.
+/// </summary>
 internal static class ConsoleSession
 {
     public static bool IsInteractive => !Console.IsInputRedirected;
@@ -28,6 +31,9 @@ internal static class ConsoleSession
         };
     }
 
+    /// <summary>
+    /// Keep prompting until an option is selected or the input stream closes.
+    /// </summary>
     private static string? ReadChoice(string prompt)
     {
         while (true)
@@ -39,6 +45,9 @@ internal static class ConsoleSession
         }
     }
 
+    /// <summary>
+    /// Check the keyboard without blocking the Bluetooth session. Redirected input skips this watcher.
+    /// </summary>
     public static async Task WatchResetAsync(Action reset, CancellationToken cancellationToken)
     {
         if (!IsInteractive)

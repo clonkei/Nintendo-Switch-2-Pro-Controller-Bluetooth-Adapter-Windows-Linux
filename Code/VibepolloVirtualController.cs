@@ -3,6 +3,9 @@ using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 using static System.Buffers.Binary.BinaryPrimitives;
 
+/// <summary>
+/// Creates a virtual Nintendo Switch Pro controller through Vibepollo's Windows driver.
+/// </summary>
 internal sealed class VibepolloVirtualController : IVirtualController
 {
     // Nonary/libvirtualgamepad ABI v2, include/libvirtualgamepad/protocol.h.
@@ -30,6 +33,9 @@ internal sealed class VibepolloVirtualController : IVirtualController
         listenTask = Task.Run(() => ListenAsync(id, rumbleCallback));
     }
 
+    /// <summary>
+    /// Find the driver, verify its protocol and claim a free slot for the Nintendo profile.
+    /// </summary>
     public static VibepolloVirtualController Open(Action<byte, byte> rumbleCallback)
     {
         var interfaceId = DeviceInterface;
@@ -58,10 +64,10 @@ internal sealed class VibepolloVirtualController : IVirtualController
                 (ReadUInt32LittleEndian(info.AsSpan(12)) & (1u << (SwitchProProfile - 1))) == 0)
                 throw new IOException(T("The Vibepollo driver does not offer a Nintendo profile compatible with Nintendo Switch 2 Pro Controller Bluetooth Adapter Windows-Linux.", "El controlador de Vibepollo no ofrece un perfil Nintendo compatible con Nintendo Switch 2 Pro Controller Bluetooth Adapter Windows-Linux."));
 
-            uint deadline = Math.Min(16u, ReadUInt32LittleEndian(info.AsSpan(20)));
+            uint slotCount = Math.Min(16u, ReadUInt32LittleEndian(info.AsSpan(20)));
             var create = Request(16);
             WriteUInt16LittleEndian(create.AsSpan(12), SwitchProProfile);
-            for (uint id = 0; id < deadline; id++)
+            for (uint id = 0; id < slotCount; id++)
             {
                 WriteUInt32LittleEndian(create.AsSpan(8), id);
                 error = Control(device, CreateController, create, null, out _);
@@ -79,6 +85,7 @@ internal sealed class VibepolloVirtualController : IVirtualController
         }
     }
 
+    /// <inheritdoc />
     public void Submit(ControllerReport report)
     {
         var state = ControllerState.From(report);
@@ -100,15 +107,18 @@ internal sealed class VibepolloVirtualController : IVirtualController
         previous = state;
     }
 
+    /// <summary>
+    /// Read game feedback in the background so vibration polling does not block input delivery.
+    /// </summary>
     private async Task ListenAsync(uint id, Action<byte, byte> rumbleCallback)
     {
         var request = Request(12);
         WriteUInt32LittleEndian(request.AsSpan(8), id);
         var response = new byte[48];
-        using var reloj = new PeriodicTimer(TimeSpan.FromMilliseconds(15));
+        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(15));
         try
         {
-            while (await reloj.WaitForNextTickAsync(stop.Token))
+            while (await timer.WaitForNextTickAsync(stop.Token))
             {
                 int error = Control(device, PollFeedback, request, response, out uint length);
                 if (error == NoMoreItems)
@@ -125,6 +135,9 @@ internal sealed class VibepolloVirtualController : IVirtualController
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
     }
 
+    /// <summary>
+    /// Accept feedback for this virtual controller and extract the two motor intensities.
+    /// </summary>
     private static void ProcessRumble(byte[] response, uint id, Action<byte, byte> rumbleCallback)
     {
         if (!HasValidHeader(response) || ReadUInt32LittleEndian(response.AsSpan(8)) != id)
@@ -148,6 +161,9 @@ internal sealed class VibepolloVirtualController : IVirtualController
         }
     }
 
+    /// <summary>
+    /// Prepare the shared request header. Length and protocol version are written in little-endian order.
+    /// </summary>
     private static byte[] Request(int length)
     {
         var data = new byte[length];

@@ -4,6 +4,7 @@ import sys
 
 
 def choose_language():
+    """Prompt for the interface language and return its two-letter code."""
     print("1. Español")
     print("2. English")
     while True:
@@ -16,6 +17,7 @@ def choose_language():
 
 
 async def run_with_reset(run):
+    """Run the adapter and report whether Ctrl+R cancelled the session."""
     if not sys.stdin.isatty():
         await run()
         return False
@@ -30,6 +32,7 @@ async def run_with_reset(run):
     reset = False
 
     def read_key():
+        """Read available bytes without blocking the Bluetooth event loop."""
         nonlocal reset
         data = os.read(descriptor, 1024)
         if not data:

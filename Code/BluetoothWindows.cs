@@ -7,9 +7,15 @@ using Windows.Devices.Bluetooth.Advertisement;
 using Windows.Devices.Bluetooth.GenericAttributeProfile;
 using Windows.Storage.Streams;
 
-internal sealed class BluetoothWindows : IControllerConnection
+/// <summary>
+/// Finds and initializes the physical controller over Bluetooth LE, then relays input and vibration.
+/// </summary>
+internal sealed class BluetoothWindows(bool paceButtons) : IControllerConnection
 {
     private static readonly TimeSpan TimeoutPeriod = TimeSpan.FromSeconds(12);
+    /// <summary>
+    /// Vibration updates replace one another. Only the newest motor intensities need to be sent.
+    /// </summary>
     private readonly Channel<(byte Strong, byte Weak)> rumble =
         Channel.CreateBounded<(byte, byte)>(new BoundedChannelOptions(1)
         {
@@ -19,7 +25,14 @@ internal sealed class BluetoothWindows : IControllerConnection
 
     public void SetRumble(byte strong, byte weak) => rumble.Writer.TryWrite((strong, weak));
 
-    public async Task ReadAsync(Action<ControllerReport> reportInput, CancellationToken cancellationToken)
+    /// <summary>
+    /// Open one Bluetooth connection. Keep its GATT resources alive until input streaming finishes.
+    /// </summary>
+    /// <param name="reportInput">Receives input reports for the current connection.</param>
+    /// <param name="inputInterrupted">Releases virtual controls when input stops.</param>
+    /// <param name="cancellationToken">Cancels the connection and its input loop.</param>
+    /// <returns>A task that completes when the connection closes.</returns>
+    public async Task ReadAsync(Action<ControllerReport> reportInput, Action inputInterrupted, CancellationToken cancellationToken)
     {
         var adapter = await BluetoothAdapter.GetDefaultAsync().AsTask(cancellationToken).WaitAsync(TimeoutPeriod, cancellationToken);
         if (adapter is null || !adapter.IsLowEnergySupported || adapter.BluetoothAddress == 0)
@@ -31,114 +44,62 @@ internal sealed class BluetoothWindows : IControllerConnection
             ?? throw new IOException(T("Windows could not connect to the controller.", "Windows no pudo abrir la conexión con el mando."));
 
         var services = await device.GetGattServicesAsync(BluetoothCacheMode.Uncached).AsTask(cancellationToken).WaitAsync(TimeoutPeriod, cancellationToken);
-        EnsureSuccess(services.Status, T("discover the controller services", "buscar los servicios del mando"));
         try
         {
-            var characteristics = new Dictionary<Guid, GattCharacteristic>();
-            foreach (var service in services.Services)
-            {
-                var result = await service.GetCharacteristicsAsync().AsTask(cancellationToken).WaitAsync(TimeoutPeriod, cancellationToken);
-                if (result.Status == GattCommunicationStatus.Success)
-                    foreach (var characteristic in result.Characteristics)
-                        characteristics[characteristic.Uuid] = characteristic;
-            }
+            EnsureSuccess(services.Status, T("discover the controller services", "buscar los servicios del mando"));
+            var characteristics = await DiscoverCharacteristicsAsync(services.Services, cancellationToken);
 
-            GattCharacteristic GetCharacteristic(string id) => characteristics.TryGetValue(Guid.Parse(id), out var value)
+            GattCharacteristic GetCharacteristic(Guid id) => characteristics.TryGetValue(id, out var value)
                 ? value : throw new IOException(T("The controller does not expose the expected Bluetooth service.", "El mando no ofrece el servicio Bluetooth esperado."));
 
-            var initialize = GetCharacteristic("00c5af5d-1964-4e30-8f51-1956f96bd282");
-            var input = GetCharacteristic("ab7de9be-89fe-49ad-828f-118f09df7fd2");
-            var command = GetCharacteristic("649d4ac9-8eb7-4e6c-af44-1ea54fe5f005");
-            var response = GetCharacteristic("c765a961-d9d8-4d36-a20a-5315b111836a");
+            var initialize = GetCharacteristic(NintendoProtocol.InitializeCharacteristic);
+            var input = GetCharacteristic(NintendoProtocol.InputCharacteristic);
+            var command = GetCharacteristic(NintendoProtocol.CommandCharacteristic);
+            var response = GetCharacteristic(NintendoProtocol.ResponseCharacteristic);
 
-            using var parameters = RequestFastConnection(device);
+            using var preferredInterval = RequestLowLatency(device);
+
             var responses = Channel.CreateBounded<byte[]>(8);
-            var reports = Channel.CreateBounded<ControllerReport>(new BoundedChannelOptions(1)
-            {
-                SingleReader = true,
-                FullMode = BoundedChannelFullMode.DropOldest
-            });
-            response.ValueChanged += (_, args) => responses.Writer.TryWrite(Bytes(args.CharacteristicValue));
-            input.ValueChanged += (_, args) =>
-            {
-                if (args.CharacteristicValue.Length >= 16)
-                    reports.Writer.TryWrite(NintendoProtocol.Parse(Bytes(args.CharacteristicValue)));
-            };
+            using var reports = new ControllerReportBuffer();
+            void ReceiveResponse(GattCharacteristic _, GattValueChangedEventArgs args) =>
+                responses.Writer.TryWrite(Bytes(args.CharacteristicValue));
 
-            await SubscribeAsync(response, cancellationToken);
-            await SubscribeAsync(input, cancellationToken);
-            await WriteAsync(initialize, [1, 0], cancellationToken);
-
-            async Task<byte[]> Submit(byte code, byte step, byte[] payload)
+            void ReceiveReport(GattCharacteristic _, GattValueChangedEventArgs args)
             {
-                await WriteAsync(command, NintendoProtocol.CommandPacket(code, step, payload), cancellationToken);
-                using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                deadline.CancelAfter(TimeoutPeriod);
-                try
-                {
-                    while (true)
-                    {
-                        var data = await responses.Reader.ReadAsync(deadline.Token);
-                        if (data.Length >= 8 && data[0] == code && data[3] == step)
-                            return data[8..];
-                    }
-                }
-                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-                {
-                    throw new TimeoutException(T("The controller did not respond. Restart the app and press SYNC.", "El mando no respondió. Vuelve a abrir el programa y pulsa SYNC."));
-                }
+                var value = args.CharacteristicValue;
+                if (value.Length >= 16)
+                    reports.Write(NintendoProtocol.Parse(Bytes(value)), args.Timestamp);
             }
 
-            if (target.Pair)
-                await NintendoProtocol.RegisterAsync(adapter.BluetoothAddress, Submit);
+            Task<byte[]> SendCommand(byte code, byte step, byte[] payload) =>
+                SendCommandAsync(command, responses.Reader, code, step, payload, cancellationToken);
 
-            await Submit(0x0C, 2, [3, 0, 0, 0]);
-            await Submit(0x0C, 4, [3, 0, 0, 0]);
-
-            // Steady player 1 light. It does not need to acknowledge the connection.
-            using (var ledDeadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
-            {
-                ledDeadline.CancelAfter(TimeSpan.FromSeconds(1));
-                try
-                {
-                    await WriteAsync(command, NintendoProtocol.CommandPacket(0x09, 0x07, [1, 0, 0, 0, 0, 0, 0, 0]), ledDeadline.Token);
-                }
-                catch (Exception error) when (!cancellationToken.IsCancellationRequested &&
-                    error is IOException or COMException or TimeoutException or OperationCanceledException)
-                {
-                    Console.Error.WriteLine(T("Could not set the controller's player light.", "No se pudo fijar la luz de jugador del mando."));
-                }
-            }
-
-            using var stopRumble = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            var rumbleTask = characteristics.TryGetValue(NintendoProtocol.RumbleCharacteristic, out var output)
-                ? SendRumbleAsync(output, stopRumble.Token) : Task.CompletedTask;
-            using var readDeadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            response.ValueChanged += ReceiveResponse;
             try
             {
-                while (true)
+                input.ValueChanged += ReceiveReport;
+                try
                 {
-                    readDeadline.Token.ThrowIfCancellationRequested();
-                    if (!reports.Reader.TryRead(out var report))
-                    {
-                        readDeadline.CancelAfter(TimeoutPeriod);
-                        report = await reports.Reader.ReadAsync(readDeadline.Token);
-                        readDeadline.CancelAfter(Timeout.InfiniteTimeSpan);
-                    }
+                    await SubscribeAsync(response, cancellationToken);
+                    await SubscribeAsync(input, cancellationToken);
+                    await WriteAsync(initialize, [1, 0], cancellationToken);
 
-                    reportInput(report);
+                    if (target.Pair)
+                        await NintendoProtocol.RegisterAsync(adapter.BluetoothAddress, SendCommand);
+
+                    await NintendoProtocol.EnableInputAsync(SendCommand);
+                    await SetPlayerLightAsync(command, cancellationToken);
+                    await StreamInputAsync(device, reports, characteristics.GetValueOrDefault(NintendoProtocol.RumbleCharacteristic),
+                        reportInput, inputInterrupted, cancellationToken);
                 }
-            }
-            catch (OperationCanceledException) when (readDeadline.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
-            {
-                if (device.ConnectionStatus == BluetoothConnectionStatus.Disconnected)
-                    return;
-                throw new TimeoutException(T("The controller stopped sending data. Try again.", "La conexión dejó de enviar datos. Vuelve a intentarlo."));
+                finally
+                {
+                    input.ValueChanged -= ReceiveReport;
+                }
             }
             finally
             {
-                stopRumble.Cancel();
-                await rumbleTask;
+                response.ValueChanged -= ReceiveResponse;
             }
         }
         finally
@@ -148,7 +109,125 @@ internal sealed class BluetoothWindows : IControllerConnection
         }
     }
 
-    private async Task SendRumbleAsync(GattCharacteristic output, CancellationToken cancellationToken)
+    /// <summary>
+    /// Index the device's GATT endpoints by UUID so protocol operations can find them by name.
+    /// </summary>
+    private static async Task<Dictionary<Guid, GattCharacteristic>> DiscoverCharacteristicsAsync(
+        IReadOnlyList<GattDeviceService> services, CancellationToken cancellationToken)
+    {
+        var characteristics = new Dictionary<Guid, GattCharacteristic>();
+        foreach (var service in services)
+        {
+            var result = await service.GetCharacteristicsAsync().AsTask(cancellationToken).WaitAsync(TimeoutPeriod, cancellationToken);
+            if (result.Status == GattCommunicationStatus.Success)
+                foreach (var characteristic in result.Characteristics)
+                    characteristics[characteristic.Uuid] = characteristic;
+        }
+        return characteristics;
+    }
+
+    /// <summary>
+    /// Send a Nintendo command and return the payload of the matching response.
+    /// </summary>
+    private static async Task<byte[]> SendCommandAsync(GattCharacteristic command, ChannelReader<byte[]> responses,
+        byte code, byte step, byte[] payload, CancellationToken cancellationToken)
+    {
+        await WriteAsync(command, NintendoProtocol.CommandPacket(code, step, payload), cancellationToken);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(TimeoutPeriod);
+        try
+        {
+            while (true)
+            {
+                var data = await responses.ReadAsync(deadline.Token);
+                // Other replies can arrive while a command is waiting.
+                if (data.Length >= 8 && data[0] == code && data[3] == step)
+                    return data[8..];
+            }
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new TimeoutException(T("The controller did not respond. Restart the app and press SYNC.", "El mando no respondió. Vuelve a abrir el programa y pulsa SYNC."));
+        }
+    }
+
+    /// <summary>
+    /// Ask Windows for a shorter connection interval. Unsupported requests fall back to the negotiated settings.
+    /// </summary>
+    private static BluetoothLEPreferredConnectionParametersRequest? RequestLowLatency(BluetoothLEDevice device)
+    {
+        try
+        {
+            // Keep the request alive throughout streaming. At 60 ms, a quick
+            // release can fall entirely between two controller reports.
+            return device.RequestPreferredConnectionParameters(BluetoothLEPreferredConnectionParameters.ThroughputOptimized);
+        }
+        catch (Exception error) when (error is COMException or NotSupportedException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    private static async Task SetPlayerLightAsync(GattCharacteristic command, CancellationToken cancellationToken)
+    {
+        // Steady player 1 light. It does not need to acknowledge the connection.
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(1));
+        try
+        {
+            await WriteAsync(command, NintendoProtocol.CommandPacket(0x09, 0x07, [1, 0, 0, 0, 0, 0, 0, 0]), deadline.Token);
+        }
+        catch (Exception error) when (!cancellationToken.IsCancellationRequested &&
+            error is IOException or COMException or TimeoutException or OperationCanceledException)
+        {
+            Console.Error.WriteLine(T("Could not set the controller's player light.", "No se pudo fijar la luz de jugador del mando."));
+        }
+    }
+
+    /// <summary>
+    /// Forward gameplay input and run vibration independently for the lifetime of the Bluetooth connection.
+    /// </summary>
+    private async Task StreamInputAsync(BluetoothLEDevice device, ControllerReportBuffer reports,
+        GattCharacteristic? output, Action<ControllerReport> reportInput, Action inputInterrupted, CancellationToken cancellationToken)
+    {
+        void ConnectionChanged(BluetoothLEDevice sender, object? _)
+        {
+            if (sender.ConnectionStatus == BluetoothConnectionStatus.Disconnected)
+                reports.Complete();
+        }
+
+        using var stopRumble = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var rumbleTask = Task.CompletedTask;
+        device.ConnectionStatusChanged += ConnectionChanged;
+        try
+        {
+            // Keep the latest initial state without replaying button changes from the handshake.
+            reports.StartStreaming();
+            ConnectionChanged(device, null);
+            // Discard any vibration queued while the previous Bluetooth connection was offline.
+            rumble.Reader.TryRead(out _);
+            if (output is not null)
+                rumbleTask = SendRumbleAsync(device, output, stopRumble.Token);
+
+            await ControllerInputRelay.RunAsync(reports, reportInput, () =>
+            {
+                SetRumble(0, 0);
+                inputInterrupted();
+            }, paceButtons, cancellationToken);
+        }
+        finally
+        {
+            reports.Complete();
+            stopRumble.Cancel();
+            try { await rumbleTask; }
+            finally { device.ConnectionStatusChanged -= ConnectionChanged; }
+        }
+    }
+
+    /// <summary>
+    /// Refresh a running effect and send a final zero-amplitude packet when the effect or session ends.
+    /// </summary>
+    private async Task SendRumbleAsync(BluetoothLEDevice device, GattCharacteristic output, CancellationToken cancellationToken)
     {
         (byte Strong, byte Weak) effect = default;
         int sequence = 0;
@@ -190,32 +269,25 @@ internal sealed class BluetoothWindows : IControllerConnection
         {
             if (stop)
             {
-                try { await Write(default, CancellationToken.None); }
+                try
+                {
+                    if (device.ConnectionStatus == BluetoothConnectionStatus.Connected)
+                        await Write(default, CancellationToken.None);
+                }
                 catch (Exception error) when (error is IOException or COMException or TimeoutException or OperationCanceledException) { }
             }
         }
     }
 
-    private static IDisposable? RequestFastConnection(BluetoothLEDevice device)
-    {
-        try
-        {
-            return device.RequestPreferredConnectionParameters(
-                BluetoothLEPreferredConnectionParameters.ThroughputOptimized);
-        }
-        catch (Exception error) when (error is COMException or NotSupportedException or UnauthorizedAccessException)
-        {
-            // Keep the connection parameters negotiated by Windows.
-            return null;
-        }
-    }
-
+    /// <summary>
+    /// Find a connectable controller that is unpaired or already registered to this Bluetooth adapter.
+    /// </summary>
     private static async Task<(ulong Address, BluetoothAddressType AddressType, bool Pair)> FindAsync(
         ulong localAddress, CancellationToken cancellationToken)
     {
         var found = new TaskCompletionSource<(ulong, BluetoothAddressType, bool)>(TaskCreationOptions.RunContinuationsAsynchronously);
         var watcher = new BluetoothLEAdvertisementWatcher { ScanningMode = BluetoothLEScanningMode.Active };
-        watcher.Received += (_, eventArgs) =>
+        void ReceiveAdvertisement(BluetoothLEAdvertisementWatcher _, BluetoothLEAdvertisementReceivedEventArgs eventArgs)
         {
             if (!eventArgs.IsConnectable)
                 return;
@@ -233,12 +305,15 @@ internal sealed class BluetoothWindows : IControllerConnection
                 if (host == 0 || host == localAddress)
                     found.TrySetResult((eventArgs.BluetoothAddress, eventArgs.BluetoothAddressType, host == 0));
             }
-        };
-        watcher.Stopped += (_, eventArgs) =>
+        }
+
+        void ScanStopped(BluetoothLEAdvertisementWatcher _, BluetoothLEAdvertisementWatcherStoppedEventArgs eventArgs) =>
             found.TrySetException(new IOException(T(
                 $"Bluetooth discovery stopped ({eventArgs.Error}). Check that Bluetooth is enabled.",
                 $"La búsqueda Bluetooth se detuvo ({eventArgs.Error}). Comprueba que Bluetooth esté activado.")));
 
+        watcher.Received += ReceiveAdvertisement;
+        watcher.Stopped += ScanStopped;
         try
         {
             watcher.Start();
@@ -250,6 +325,8 @@ internal sealed class BluetoothWindows : IControllerConnection
         }
         finally
         {
+            watcher.Received -= ReceiveAdvertisement;
+            watcher.Stopped -= ScanStopped;
             watcher.Stop();
         }
     }
@@ -262,11 +339,17 @@ internal sealed class BluetoothWindows : IControllerConnection
         return data;
     }
 
+    /// <summary>
+    /// A GATT notification lets the controller push updates without the PC polling for each report.
+    /// </summary>
     private static async Task SubscribeAsync(GattCharacteristic characteristic, CancellationToken cancellationToken) =>
         EnsureSuccess(await characteristic.WriteClientCharacteristicConfigurationDescriptorAsync(
             GattClientCharacteristicConfigurationDescriptorValue.Notify).AsTask(cancellationToken).WaitAsync(TimeoutPeriod, cancellationToken),
             T("enable notifications", "activar las notificaciones"));
 
+    /// <summary>
+    /// Use a write without acknowledgement when the endpoint supports it, with a bounded wait in either case.
+    /// </summary>
     private static async Task WriteAsync(GattCharacteristic characteristic, byte[] data, CancellationToken cancellationToken)
     {
         using var writer = new DataWriter();

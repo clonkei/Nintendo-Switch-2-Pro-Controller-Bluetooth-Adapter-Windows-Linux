@@ -91,3 +91,24 @@ Puede que tengas que repetir ese permiso si el sistema vuelve a crear `/dev/uinp
 2. Mantén pulsado **SYNC** hasta que parpadeen las luces la primera vez en este adaptador. Para una conexión posterior, pulsa **HOME**. Si tu adaptador se llama `hci1`, añade `--adapter hci1`.
 3. Cuando aparezca el aviso de conexión, abre **Steam → Parámetros → Mando** y prueba las entradas del mando Xbox 360. Si el juego lo requiere, activa Steam Input para ese juego.
 4. Mantén Nintendo Switch 2 Pro Controller Bluetooth Adapter Windows-Linux abierto mientras juegas. Pulsa **Ctrl+C** para terminar y retirar el mando virtual.
+
+## Guía para tocar el código
+
+### Sigue una pulsación
+
+| Etapa | Windows | Linux |
+| --- | --- | --- |
+| Arranque y preferencias | [Program.cs](Code/Program.cs) | [switch2_pro_bluetooth_adapter.py](Linux/switch2_pro_bluetooth_adapter.py) |
+| Conexión Bluetooth | [BluetoothWindows.cs](Code/BluetoothWindows.cs) | [switch2_pro_bluetooth_adapter.py](Linux/switch2_pro_bluetooth_adapter.py), función `relay` |
+| Lectura del informe del mando | [NintendoProtocol.cs](Code/NintendoProtocol.cs) | [nintendo_protocol.py](Linux/nintendo_protocol.py) |
+| Entrega al mando virtual | [XboxVirtualController.cs](Code/XboxVirtualController.cs) o [VibepolloVirtualController.cs](Code/VibepolloVirtualController.cs) | [virtual_controller.py](Linux/virtual_controller.py) |
+
+Cada informe del mando trae el estado de todos los botones y las cuatro coordenadas de las palancas. En Windows, [ControllerReportBuffer.cs](Code/ControllerReportBuffer.cs) guarda en orden los cambios de botones y toma las coordenadas del informe más reciente. [ControllerInputRelay.cs](Code/ControllerInputRelay.cs) lee ese búfer, detecta interrupciones y usa [ButtonOutput.cs](Code/ButtonOutput.cs) para que el juego tenga tiempo de ver una suelta entre dos pulsaciones. En Linux, `relay` envía cada informe válido directamente a `VirtualController.send`.
+
+### Haz un ajuste pequeño
+
+- **Mapeo.** Busca `ButtonMap` en [ControllerState.cs](Code/ControllerState.cs) o `BUTTON_MAP` en [virtual_controller.py](Linux/virtual_controller.py). El B físico está abajo y usa el bit 2. El perfil Xbox lo presenta como A y el perfil Nintendo como B.
+- **Palancas.** Ajusta `StickDeadZone` en Windows o `STICK_DEAD_ZONE` en Linux para cambiar cuánto hay que mover la palanca antes de que responda. `LeftStickFullTilt` y `LEFT_STICK_FULL_TILT` controlan cuándo la palanca izquierda alcanza el máximo.
+- **Pulsaciones rápidas en Windows.** `MinimumStateTime` en [ButtonOutput.cs](Code/ButtonOutput.cs) fija cuánto tiempo se mantiene visible el estado de un botón antes de invertirlo. `MaxHistoryAge` limita cuánto tiempo se guardan los cambios pendientes. `RequestLowLatency` en [BluetoothWindows.cs](Code/BluetoothWindows.cs) solicita informes Bluetooth más frecuentes. Los dos primeros valores actúan después de recibir el informe y el tercero afecta a la conexión.
+
+Desde la raíz, ejecuta `dotnet run --project Tests/InputTiming.csproj -c Release` para comprobar los cambios de pulsación, alternancia y desconexión de Windows sin un mando físico. Luego recompila con el comando de la sección de Windows y comprueba la asignación en la prueba de entradas de Steam. Para ver lo que llega por Bluetooth antes de pasar por el mando virtual, arranca el ejecutable de Windows con `--solo-prueba`.

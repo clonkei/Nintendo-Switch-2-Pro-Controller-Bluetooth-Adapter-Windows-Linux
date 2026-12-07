@@ -17,6 +17,7 @@ TIMEOUT = 12
 
 
 async def local_address(adapter):
+    """Ask BlueZ for the address of the selected adapter and check that it is powered on."""
     from dbus_fast import BusType, Message, MessageType
     from dbus_fast.aio import MessageBus
 
@@ -45,6 +46,7 @@ async def local_address(adapter):
 
 
 async def find_controller(adapter, address):
+    """Scan for an unpaired controller or one already registered to this adapter."""
     from bleak import BleakScanner
 
     found = asyncio.get_running_loop().create_future()
@@ -63,6 +65,7 @@ async def find_controller(adapter, address):
 
 
 async def relay(device, address, pair, controller, rumble):
+    """Open one Bluetooth session, initialize the pad and relay input and vibration."""
     from bleak import BleakClient
     from bleak.exc import BleakError
 
@@ -78,6 +81,7 @@ async def relay(device, address, pair, controller, rumble):
         first_report.set()
 
     def receive_input(_characteristic, data):
+        """Forward complete gameplay reports once setup has finished."""
         nonlocal last_report
         if not active or completed.done() or len(data) < 16:
             return
@@ -107,6 +111,7 @@ async def relay(device, address, pair, controller, rumble):
             )
 
         async def send(code, step, upload):
+            """Wait for a response matching the command and step currently in progress."""
             nonlocal pending
             response = loop.create_future()
             pending = code, step, response
@@ -128,7 +133,7 @@ async def relay(device, address, pair, controller, rumble):
         await send(0x0C, 2, b"\x03\x00\x00\x00")
         await send(0x0C, 4, b"\x03\x00\x00\x00")
 
-        # Set the player 1 light independently of input delivery.
+        # A failed player light command can be ignored once Bluetooth is ready.
         try:
             async with asyncio.timeout(1):
                 await write(COMMAND, command_packet(0x09, 0x07, b"\x01" + bytes(7)))
@@ -154,6 +159,7 @@ async def relay(device, address, pair, controller, rumble):
 
 
 async def run(adapter):
+    """Own the virtual device and the vibration reader for the duration of a connection."""
     from bleak.exc import BleakError
     from virtual_controller import VirtualController, open_controller
     from rumble import Rumble
@@ -171,6 +177,7 @@ async def run(adapter):
 
 
 def main():
+    """Handle version display and turn command-line failures into exit codes."""
     version = Path(__file__).resolve().parents[1].joinpath("VERSION").read_text(encoding="utf-8").strip()
     title = f"{APPLICATION_NAME} {version}"
     if "--version" in sys.argv[1:]:
@@ -186,6 +193,7 @@ def main():
 
 
 def start(title):
+    """Read launch options and preferences, then enter the asyncio event loop."""
     language = load_language()
     set_language(language)
     parser = argparse.ArgumentParser(description=text("Use the Switch 2 Pro Controller in Steam for Linux.", "Usa el Switch 2 Pro Controller en Steam para Linux."))
@@ -222,8 +230,6 @@ def start(title):
     except TimeoutError:
         print(text("The Bluetooth connection timed out.", "La conexión Bluetooth agotó el tiempo de espera."), file=sys.stderr)
     return 1
-
-
 
 if __name__ == "__main__":
     sys.exit(main())

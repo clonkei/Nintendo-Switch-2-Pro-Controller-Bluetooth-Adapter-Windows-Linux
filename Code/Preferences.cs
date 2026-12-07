@@ -2,6 +2,9 @@ using System.Text.Json;
 
 internal sealed record Preferences(string? Language, string? ControllerMode);
 
+/// <summary>
+/// Stores the user's language and virtual profile in a JSON file in the local app-data directory.
+/// </summary>
 internal static class PreferenceStore
 {
     private static string SettingsRoot
@@ -18,6 +21,9 @@ internal static class PreferenceStore
     private static string FilePath => Path.Combine(SettingsRoot, UiText.ApplicationName, "preferences.json");
     private static string LegacyPath => Path.Combine(SettingsRoot, "MandoDirecto", "preferences.json");
 
+    /// <summary>
+    /// Look for older settings before reading the current file. Missing or invalid settings prompt the user again.
+    /// </summary>
     public static Preferences Load()
     {
         Migrate();
@@ -34,6 +40,9 @@ internal static class PreferenceStore
         }
     }
 
+    /// <summary>
+    /// Write a temporary file first so an interrupted write cannot leave partial JSON at the active path.
+    /// </summary>
     public static void Save(Preferences preferences)
     {
         string path = FilePath;
@@ -56,6 +65,9 @@ internal static class PreferenceStore
         Delete(FilePath);
     }
 
+    /// <summary>
+    /// Move settings from the previous application name when the current file is absent.
+    /// </summary>
     private static void Migrate()
     {
         string path = FilePath;

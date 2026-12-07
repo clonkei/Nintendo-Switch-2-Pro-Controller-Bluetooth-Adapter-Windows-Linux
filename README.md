@@ -9,6 +9,7 @@ Connect a Nintendo Switch 2 Pro Controller with Bluetooth and use it on Steam.
 
 - [English guide](README-en.md)
 - [Guía en español](README-es.md)
+- [Guía para tocar el código](README-es.md#guía-para-tocar-el-código)
 
 ## License / Licencia
 

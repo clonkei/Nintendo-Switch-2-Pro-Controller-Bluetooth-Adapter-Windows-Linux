@@ -14,6 +14,7 @@ RUMBLE_CHARACTERISTIC = "cc483f51-9258-427d-a939-630c31f72b05"
 
 
 def rumble_packet(sequence, strong, weak):
+    """Encode one vibration packet with two frequency bands and a rolling sequence number."""
     high = (weak * 450 + 32767) // 65535
     low = (strong * 450 + 32767) // 65535
     sample = 0x187 | (high << 10) | (0x112 << 20) | (low << 30)
@@ -22,6 +23,7 @@ def rumble_packet(sequence, strong, weak):
 
 
 class Rumble:
+    """Receive uinput force-feedback requests and send motor intensities to the physical controller."""
     def __init__(self, device):
         self.device = device
         self.loop = asyncio.get_running_loop()
@@ -39,6 +41,7 @@ class Rumble:
             self.stop(effect_id)
 
     def receive(self):
+        """Handle effect uploads, removals and playback requests from Linux."""
         try:
             for event in self.device.read():
                 if event.type == e.EV_UINPUT and event.code == e.UI_FF_UPLOAD:
@@ -75,6 +78,7 @@ class Rumble:
                        f"No se pudieron leer las órdenes de vibración ({error})."), file=sys.stderr)
 
     def play(self, effect_id, repeats):
+        """Schedule effect activation and, for timed effects, the end of playback."""
         _, _, delay, duration = self.effects[effect_id]
         start = self.loop.time() + delay
         activate = self.loop.call_at(start, self.changed.set)
@@ -91,6 +95,7 @@ class Rumble:
             self.changed.set()
 
     def intensity(self):
+        """Combine overlapping effects by taking the highest intensity for each motor."""
         now = self.loop.time()
         strong = weak = 0
         for effect_id, (start, _, _) in self.playback.items():
@@ -102,6 +107,7 @@ class Rumble:
 
     @asynccontextmanager
     async def relay(self, client):
+        """Run the sender only while the connection exposes a vibration endpoint."""
         characteristic = client.services.get_characteristic(RUMBLE_CHARACTERISTIC)
         if characteristic is None:
             yield
@@ -115,6 +121,7 @@ class Rumble:
                 await task
 
     async def send(self, client, characteristic):
+        """Refresh active effects and clear the motors when playback ends."""
         sequence = 0
         rumbling = False
 

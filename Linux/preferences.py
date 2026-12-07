@@ -5,6 +5,7 @@ from pathlib import Path
 
 
 def config_root():
+    """Use the configured XDG directory if it is absolute, otherwise use ~/.config."""
     config = os.environ.get("XDG_CONFIG_HOME")
     return Path(config) if config and Path(config).is_absolute() else Path.home() / ".config"
 
@@ -18,6 +19,7 @@ def legacy_path():
 
 
 def load_language():
+    """Read the saved language, migrating settings from the previous application name if needed."""
     path = preference_path()
     old_path = legacy_path()
     if not path.exists() and old_path.is_file():
@@ -35,6 +37,7 @@ def load_language():
 
 
 def save_language(language):
+    """Replace the settings file only after the new JSON has been written successfully."""
     path = preference_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as temporary:

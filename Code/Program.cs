@@ -102,7 +102,7 @@ return exitCode;
 
 static async Task RunControllerAsync(bool testOnly, bool switchMode, CancellationToken cancellationToken)
 {
-    var bluetooth = new BluetoothWindows();
+    var bluetooth = new BluetoothWindows(paceButtons: !testOnly);
     using IVirtualController? controller = testOnly ? null
         : switchMode ? VibepolloVirtualController.Open(bluetooth.SetRumble)
         : XboxVirtualController.Open(bluetooth.SetRumble);
@@ -116,18 +116,21 @@ static async Task RunControllerAsync(bool testOnly, bool switchMode, Cancellatio
         "Ctrl+C para salir. Ctrl+R para borrar las preferencias y salir."));
 
     ControllerReport? previous = null;
+    int bPresses = 0;
     bool connected = false;
     var timer = Stopwatch.StartNew();
-    await new ControllerSession(bluetooth).RunAsync(report =>
+
+    void ReportInput(ControllerReport report)
     {
         controller?.Submit(report);
         if (!connected)
         {
             connected = true;
-            Console.WriteLine(controller is null
-                ? T("Controller connected. Press A or move the sticks.", "Mando conectado. Pulsa A o mueve las palancas.")
+            string message = controller is null
+                ? T("Controller connected. Tap B twice to check both presses.", "Mando conectado. Pulsa B dos veces para comprobar ambas pulsaciones.")
                 : T($"Controller connected. Open Steam > Settings > Controller and test the virtual {profile}.",
-                    $"Mando conectado. En Steam, abre Parámetros > Mando y prueba el {profile} virtual."));
+                    $"Mando conectado. En Steam, abre Parámetros > Mando y prueba el {profile} virtual.");
+            Console.WriteLine($"[{DateTimeOffset.Now:HH:mm:ss}] {message}");
         }
 
         if (controller is not null)
@@ -135,13 +138,37 @@ static async Task RunControllerAsync(bool testOnly, bool switchMode, Cancellatio
         if (previous is { } last && (last == report || timer.ElapsedMilliseconds < 100 && last.Buttons == report.Buttons))
             return;
 
+        if (report.ButtonB && previous?.ButtonB != true)
+            bPresses++;
         previous = report;
         timer.Restart();
         string button = report.ButtonA ? T("pressed ", "pulsado") : T("released", "suelto ");
         string buttons = T("Buttons", "Botones");
         string left = T("Left", "Izq");
         string right = T("Right", "Der");
-        Console.Write($"\rA={button}  {buttons}={report.Buttons:X8}  {left}={report.LeftX,4}/{report.LeftY,4}  {right}={report.RightX,4}/{report.RightY,4}");
-    }, cancellationToken);
-    Console.WriteLine(T("\nThe controller has disconnected.", "\nEl mando se ha desconectado."));
+        string b = report.ButtonB ? T("pressed ", "pulsado") : T("released", "suelto ");
+        Console.Write($"\rB={b} ({bPresses})  A={button}  {buttons}={report.Buttons:X8}  {left}={report.LeftX,4}/{report.LeftY,4}  {right}={report.RightX,4}/{report.RightY,4}");
+    }
+
+    void InputInterrupted()
+    {
+        controller?.Submit(ControllerReport.Neutral);
+        connected = false;
+        previous = null;
+        bPresses = 0;
+        string message = controller is null
+            ? T("Input from the controller stopped.", "El mando ha dejado de enviar datos.")
+            : T("Input from the controller stopped. Virtual controls released.",
+                "El mando ha dejado de enviar datos. Se han soltado los controles virtuales.");
+        Console.WriteLine($"\n[{DateTimeOffset.Now:HH:mm:ss}] {message}");
+    }
+
+    void Reconnecting()
+    {
+        string message = T("Retrying Bluetooth. Press HOME if the controller does not reconnect.",
+            "Reintentando la conexión Bluetooth. Pulsa HOME si el mando no se vuelve a conectar.");
+        Console.WriteLine($"[{DateTimeOffset.Now:HH:mm:ss}] {message}");
+    }
+
+    await new ControllerSession(bluetooth).RunAsync(ReportInput, InputInterrupted, Reconnecting, cancellationToken);
 }

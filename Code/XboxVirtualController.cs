@@ -3,11 +3,17 @@ using Nefarius.ViGEm.Client;
 using Nefarius.ViGEm.Client.Exceptions;
 using Nefarius.ViGEm.Client.Targets;
 
+/// <summary>
+/// Presents an Xbox 360 controller through ViGEmBus and forwards vibration commands back to the physical device.
+/// </summary>
 internal sealed class XboxVirtualController(ViGEmClient client, Action<byte, byte> rumbleCallback) : IVirtualController
 {
     private IXbox360Controller? controller;
     private ControllerState? previous;
 
+    /// <summary>
+    /// Connect to the ViGEm bus. The virtual controller is created on the first input report.
+    /// </summary>
     public static XboxVirtualController Open(Action<byte, byte> rumbleCallback)
     {
         try
@@ -20,6 +26,9 @@ internal sealed class XboxVirtualController(ViGEmClient client, Action<byte, byt
         }
     }
 
+    /// <summary>
+    /// Send one complete update only when the normalized state has changed.
+    /// </summary>
     public void Submit(ControllerReport report)
     {
         var state = ControllerState.From(report);

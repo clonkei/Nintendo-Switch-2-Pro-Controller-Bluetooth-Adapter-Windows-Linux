@@ -12,6 +12,7 @@ BUTTON_MAP = (
     (11, e.BTN_TL), (10, e.BTN_TR), (8, e.BTN_START), (9, e.BTN_SELECT),
     (22, e.BTN_MODE), (6, e.BTN_THUMBL), (12, e.BTN_THUMBR),
 )
+KEY_MASK = sum(1 << bit for bit, _ in BUTTON_MAP)
 STICKS = (e.ABS_X, e.ABS_Y, e.ABS_RX, e.ABS_RY)
 TRIGGERS = (e.ABS_Z, e.ABS_RZ)
 DPAD = (e.ABS_HAT0X, e.ABS_HAT0Y)
@@ -23,6 +24,7 @@ LEFT_STICK_FULL_TILT = 1750
 
 
 def scale_left_stick(raw_x, raw_y):
+    """Normalize the left stick with a circular dead zone that preserves direction."""
     x = raw_x - STICK_CENTER
     y = raw_y - STICK_CENTER
     radius = hypot(x, y)
@@ -35,6 +37,7 @@ def scale_left_stick(raw_x, raw_y):
 
 
 def scale_axis(value):
+    """Normalize one right-stick axis and suppress movement near its center."""
     offset = value - STICK_CENTER
     magnitude = max(0, abs(offset) - STICK_DEAD_ZONE)
     axis_range = (STICK_CENTER if offset < 0 else 4095 - STICK_CENTER) - STICK_DEAD_ZONE
@@ -43,6 +46,7 @@ def scale_axis(value):
 
 
 def open_controller():
+    """Create the Xbox 360-compatible device through Linux uinput."""
     capabilities = {
         e.EV_KEY: [code for _, code in BUTTON_MAP],
         e.EV_FF: [e.FF_RUMBLE],
@@ -62,12 +66,14 @@ def open_controller():
 
 
 class VirtualController:
+    """Translate physical reports into Linux input events and send only changes."""
     def __init__(self, device):
         self.device = device
         self.buttons = 0
         self.axes = (0,) * len(AXES)
 
     def send(self, report):
+        """Send button and axis updates as one event frame."""
         buttons, ix, iy, dx, dy = report
         left_x, left_y = scale_left_stick(ix, iy)
         # Linux stick Y axes are positive downward.
@@ -78,20 +84,17 @@ class VirtualController:
             ((buttons >> 18) & 1) - ((buttons >> 19) & 1),
             ((buttons >> 16) & 1) - ((buttons >> 17) & 1),
         )
-        changes = self.buttons ^ buttons
-        if changes == 0 and axes == self.axes:
+        keys = buttons & KEY_MASK
+        changed_keys = self.buttons ^ keys
+        if changed_keys == 0 and axes == self.axes:
             return
 
-        wrote = False
         for bit, code in BUTTON_MAP:
-            if changes & (1 << bit):
-                self.device.write(e.EV_KEY, code, (buttons >> bit) & 1)
-                wrote = True
+            if changed_keys & (1 << bit):
+                self.device.write(e.EV_KEY, code, (keys >> bit) & 1)
         for code, previous, value in zip(AXES, self.axes, axes):
             if previous != value:
                 self.device.write(e.EV_ABS, code, value)
-                wrote = True
-        if wrote:
-            self.device.syn()
-        self.buttons = buttons
+        self.device.syn()
+        self.buttons = keys
         self.axes = axes

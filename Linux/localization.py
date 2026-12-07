@@ -5,6 +5,7 @@ _language = "en"
 
 
 def set_language(language):
+    """Select the language used by text and shared console messages."""
     global _language
     _language = language if language in ("en", "es") else "en"
 
