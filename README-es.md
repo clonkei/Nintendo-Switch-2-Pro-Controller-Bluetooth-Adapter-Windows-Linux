@@ -92,6 +92,12 @@ Puede que tengas que repetir ese permiso si el sistema vuelve a crear `/dev/uinp
 3. Cuando aparezca el aviso de conexión, abre **Steam → Parámetros → Mando** y prueba las entradas del mando Xbox 360. Si el juego lo requiere, activa Steam Input para ese juego.
 4. Mantén Nintendo Switch 2 Pro Controller Bluetooth Adapter Windows-Linux abierto mientras juegas. Pulsa **Ctrl+C** para terminar y retirar el mando virtual.
 
+Si se pierde el enlace, el adaptador suelta los controles y busca el mando de nuevo sin retirar el dispositivo Xbox 360 virtual. Pulsa **HOME** si el mando está dormido.
+
+### Comprueba la latencia de Bluetooth
+
+Si Steam recibe LB/RB a saltos, usa `sudo btmon` mientras reconectas y consulta el intervalo en los eventos **LE Connection Complete** y **LE Connection Update Complete**. Como ajuste opcional, en la sección `[LE]` de `/etc/bluetooth/main.conf` puedes establecer `MinConnectionInterval=12`, `MaxConnectionInterval=12` y `ConnectionLatency=0`. Esto solicita 15 ms con los valores predeterminados de BlueZ. Guarda los valores previos antes de editar, reinicia el servicio Bluetooth y vuelve a conectar. El ajuste afecta a otras conexiones BLE nuevas, y los parámetros específicos de un dispositivo pueden prevalecer. [Configuración de referencia de BlueZ](https://github.com/bluez/bluez/blob/master/src/main.conf)
+
 ## Guía para tocar el código
 
 ### Sigue una pulsación
@@ -103,7 +109,7 @@ Puede que tengas que repetir ese permiso si el sistema vuelve a crear `/dev/uinp
 | Lectura del informe del mando | [NintendoProtocol.cs](Code/NintendoProtocol.cs) | [nintendo_protocol.py](Linux/nintendo_protocol.py) |
 | Entrega al mando virtual | [XboxVirtualController.cs](Code/XboxVirtualController.cs) o [VibepolloVirtualController.cs](Code/VibepolloVirtualController.cs) | [virtual_controller.py](Linux/virtual_controller.py) |
 
-Cada informe del mando trae el estado de todos los botones y las cuatro coordenadas de las palancas. En Windows, [ControllerReportBuffer.cs](Code/ControllerReportBuffer.cs) guarda en orden los cambios de botones y toma las coordenadas del informe más reciente. [ControllerInputRelay.cs](Code/ControllerInputRelay.cs) lee ese búfer, detecta interrupciones y usa [ButtonOutput.cs](Code/ButtonOutput.cs) para que el juego tenga tiempo de ver una suelta entre dos pulsaciones. En Linux, `relay` envía cada informe válido directamente a `VirtualController.send`.
+Cada informe del mando trae el estado de todos los botones y las cuatro coordenadas de las palancas. En Windows, [ControllerReportBuffer.cs](Code/ControllerReportBuffer.cs) guarda en orden los cambios de botones y toma las coordenadas del informe más reciente. [ControllerInputRelay.cs](Code/ControllerInputRelay.cs) lee ese búfer, detecta interrupciones y usa [ButtonOutput.cs](Code/ButtonOutput.cs) para que el juego tenga tiempo de ver una suelta entre dos pulsaciones. En Linux, [button_output.py](Linux/button_output.py) separa los cambios rápidos antes de enviarlos a `VirtualController.send`.
 
 ### Haz un ajuste pequeño
 

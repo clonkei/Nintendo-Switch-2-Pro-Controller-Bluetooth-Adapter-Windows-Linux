@@ -3,6 +3,7 @@ import asyncio
 import sys
 from pathlib import Path
 
+from button_output import ButtonOutput, NEUTRAL_REPORT
 from console_session import choose_language, run_with_reset
 from localization import APPLICATION_NAME, restart_message, set_language, text
 from nintendo_protocol import advertised_host, parse_report, register, command_packet
@@ -14,6 +15,8 @@ INPUT = "ab7de9be-89fe-49ad-828f-118f09df7fd2"
 COMMAND = "649d4ac9-8eb7-4e6c-af44-1ea54fe5f005"
 RESPONSE = "c765a961-d9d8-4d36-a20a-5315b111836a"
 TIMEOUT = 12
+INPUT_SILENCE = 1
+RECONNECT_DELAY = 2
 
 
 async def local_address(adapter):
@@ -61,40 +64,52 @@ async def find_controller(adapter, address):
             async with BleakScanner(detect, bluez={"adapter": adapter}):
                 return await found
     except TimeoutError as error:
-        raise OSError(text("Controller not found. Move it closer to the PC and hold SYNC.", "No se encontró el mando. Acércalo al PC y mantén pulsado SYNC.")) from error
+        raise TimeoutError(text("Controller not found. Move it closer to the PC and hold SYNC.", "No se encontró el mando. Acércalo al PC y mantén pulsado SYNC.")) from error
 
 
 async def relay(device, address, pair, controller, rumble):
     """Open one Bluetooth session, initialize the pad and relay input and vibration."""
     from bleak import BleakClient
     from bleak.exc import BleakError
+    from virtual_controller import MAPPED_BUTTONS
 
     loop = asyncio.get_running_loop()
     completed = loop.create_future()
-    first_report = asyncio.Event()
+    input_changed = asyncio.Event()
     active = False
-    last_report = 0.0
+    last_report = None
+    pending = None
+
+    def submit(report):
+        # Timer callbacks use the same error path as Bluetooth notifications.
+        if completed.done():
+            return
+        try:
+            controller.send(report)
+        except OSError as error:
+            completed.set_result(error)
+            input_changed.set()
+
+    output = ButtonOutput(submit, loop, MAPPED_BUTTONS)
 
     def disconnected(_client):
         if not completed.done():
             completed.set_result(None)
-        first_report.set()
+        if pending is not None and not pending[2].done():
+            pending[2].set_exception(BleakError("Bluetooth disconnected while waiting for a response"))
+        output.close()
+        input_changed.set()
 
     def receive_input(_characteristic, data):
         """Forward complete gameplay reports once setup has finished."""
         nonlocal last_report
         if not active or completed.done() or len(data) < 16:
             return
-        try:
-            controller.send(parse_report(data))
-        except OSError as error:
-            completed.set_result(error)
         last_report = loop.time()
-        first_report.set()
+        output.receive(parse_report(data))
+        input_changed.set()
 
     async with BleakClient(device, timeout=TIMEOUT, disconnected_callback=disconnected) as client:
-        pending = None
-
         def receive_response(_characteristic, data):
             if pending is None or len(data) < 8:
                 return
@@ -120,7 +135,7 @@ async def relay(device, address, pair, controller, rumble):
                     await write(COMMAND, command_packet(code, step, upload))
                     return await response
             except TimeoutError as error:
-                raise OSError(text("The controller did not respond. Restart the app and press SYNC.", "El mando no respondió. Vuelve a abrir el programa y pulsa SYNC.")) from error
+                raise TimeoutError(text("The controller did not respond.", "El mando no respondió.")) from error
             finally:
                 pending = None
 
@@ -142,16 +157,34 @@ async def relay(device, address, pair, controller, rumble):
 
         async with rumble.relay(client):
             active = True
-            async with asyncio.timeout(TIMEOUT):
-                await first_report.wait()
-            if not completed.done():
-                print(text("Controller connected. Open Steam → Settings → Controller.", "Mando conectado. Abre Steam → Parámetros → Mando."), flush=True)
+            try:
+                async with asyncio.timeout(TIMEOUT):
+                    await input_changed.wait()
+                if not completed.done():
+                    print(text("Controller connected. Open Steam → Settings → Controller.", "Mando conectado. Abre Steam → Parámetros → Mando."), flush=True)
 
-            while not completed.done():
-                elapsed = loop.time() - last_report
-                if elapsed >= TIMEOUT:
-                    raise OSError(text("The Bluetooth connection stopped sending data.", "La conexión Bluetooth dejó de enviar datos."))
-                await asyncio.wait((completed,), timeout=TIMEOUT - elapsed)
+                released_after = None
+                while not completed.done():
+                    input_changed.clear()
+                    elapsed = loop.time() - last_report
+                    if elapsed >= TIMEOUT:
+                        return
+                    if elapsed >= INPUT_SILENCE and released_after != last_report:
+                        output.close()
+                        submit(NEUTRAL_REPORT)
+                        output = ButtonOutput(submit, loop, MAPPED_BUTTONS)
+                        released_after = last_report
+                    if completed.done():
+                        break
+                    deadline = TIMEOUT if released_after == last_report else INPUT_SILENCE
+                    try:
+                        async with asyncio.timeout(deadline - elapsed):
+                            await input_changed.wait()
+                    except TimeoutError:
+                        pass
+            finally:
+                active = False
+                output.close()
 
         error = completed.result()
         if error is not None:
@@ -159,7 +192,7 @@ async def relay(device, address, pair, controller, rumble):
 
 
 async def run(adapter):
-    """Own the virtual device and the vibration reader for the duration of a connection."""
+    """Keep the same virtual device across Bluetooth reconnects."""
     from bleak.exc import BleakError
     from virtual_controller import VirtualController, open_controller
     from rumble import Rumble
@@ -169,11 +202,27 @@ async def run(adapter):
         with open_controller() as virtual_device, Rumble(virtual_device) as rumble:
             print(text("Unplug the controller. Press HOME if already paired, or hold SYNC.",
                        "Desenchufa el mando. Pulsa HOME si ya está vinculado o mantén pulsado SYNC."), flush=True)
+            controller = VirtualController(virtual_device)
             device, pair = await find_controller(adapter, address)
-            await relay(device, address, pair, VirtualController(virtual_device), rumble)
+            while True:
+                try:
+                    await relay(device, address, pair, controller, rumble)
+                except (BleakError, TimeoutError) as error:
+                    print(text(f"Bluetooth connection interrupted ({error}).", f"Conexión Bluetooth interrumpida ({error})."), file=sys.stderr)
+                finally:
+                    controller.send(NEUTRAL_REPORT)
+                    for effect_id in list(rumble.playback):
+                        rumble.stop(effect_id)
+                print(text("Reconnecting. Press HOME if needed.", "Reconectando. Pulsa HOME si hace falta."), flush=True)
+                while True:
+                    await asyncio.sleep(RECONNECT_DELAY)
+                    try:
+                        device, pair = await find_controller(adapter, address)
+                        break
+                    except TimeoutError:
+                        continue
     except BleakError as error:
         raise OSError(text(f"Bluetooth error: {error}", f"Error de Bluetooth: {error}")) from error
-    print(text("The controller has disconnected.", "El mando se ha desconectado."))
 
 
 def main():

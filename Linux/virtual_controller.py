@@ -9,10 +9,11 @@ from evdev.uinput import UInputError
 # Map buttons by physical position, as on Windows.
 BUTTON_MAP = (
     (2, e.BTN_SOUTH), (3, e.BTN_EAST), (0, e.BTN_WEST), (1, e.BTN_NORTH),
-    (11, e.BTN_TL), (10, e.BTN_TR), (8, e.BTN_START), (9, e.BTN_SELECT),
-    (22, e.BTN_MODE), (6, e.BTN_THUMBL), (12, e.BTN_THUMBR),
+    (22, e.BTN_TL), (6, e.BTN_TR), (8, e.BTN_START), (9, e.BTN_SELECT),
+    (12, e.BTN_MODE), (11, e.BTN_THUMBL), (10, e.BTN_THUMBR),
 )
 KEY_MASK = sum(1 << bit for bit, _ in BUTTON_MAP)
+MAPPED_BUTTONS = KEY_MASK | sum(1 << bit for bit in (7, 16, 17, 18, 19, 23))
 STICKS = (e.ABS_X, e.ABS_Y, e.ABS_RX, e.ABS_RY)
 TRIGGERS = (e.ABS_Z, e.ABS_RZ)
 DPAD = (e.ABS_HAT0X, e.ABS_HAT0Y)

@@ -89,3 +89,9 @@ You may need to grant access again if the system recreates `/dev/uinput`, for ex
 2. The first time you use this Bluetooth adapter, hold **SYNC** until the lights flash. Press **HOME** on later connections. If your adapter is named `hci1`, add `--adapter hci1`.
 3. When the console says the controller is connected, open **Steam → Settings → Controller** and test the Xbox 360 controller. Enable Steam Input for the game if needed.
 4. Keep Nintendo Switch 2 Pro Controller Bluetooth Adapter Windows-Linux open while playing. Press **Ctrl+C** to quit and remove the virtual controller.
+
+On Bluetooth link loss, the adapter releases the controls and scans again while keeping the virtual Xbox 360 device available. Press **HOME** if the controller is asleep.
+
+### Check Bluetooth latency
+
+If LB/RB feels uneven in Steam, run `sudo btmon` while reconnecting and check the interval in **LE Connection Complete** and **LE Connection Update Complete** events. As an optional system setting, set `MinConnectionInterval=12`, `MaxConnectionInterval=12` and `ConnectionLatency=0` under `[LE]` in `/etc/bluetooth/main.conf`. This requests a 15 ms interval through the BlueZ defaults. Save your previous values first, then restart Bluetooth and reconnect the controller. The setting affects other new BLE links, and per-device parameters can override these defaults. [BlueZ configuration reference](https://github.com/bluez/bluez/blob/master/src/main.conf)
