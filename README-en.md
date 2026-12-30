@@ -58,7 +58,7 @@ Vibration on the physical controller has been confirmed in Steam with the Ninten
 
 ## Linux
 
-**Status: Not tested.** Linux support is included. The Bluetooth connection, Steam detection and vibration still need testing with a physical controller on Linux.
+**Verified on Bazzite.** Steam received button and stick input from the virtual Xbox 360 controller, and the physical controller vibrated with the BlueZ patch and the evdev effect handling in this version.
 
 You need Bluetooth LE, BlueZ 5.55 or newer running, Python 3.11 or newer and Steam. The **Linux** folder contains the implementation for an Xbox 360-style virtual controller with buttons, a D-pad, sticks, digital triggers and forwarding of game vibration commands.
 
@@ -83,15 +83,64 @@ sudo setfacl -m "u:$(id -un):rw" /dev/uinput
 
 You may need to grant access again if the system recreates `/dev/uinput`, for example after a restart.
 
+### Set up BlueZ on Bazzite
+
+The controller was tested on Bazzite stable 45.20261228 x86-64 with an Intel AX211 adapter and the image's bundled `terra-bluez 5.87+1.git8750129efca8-2.fc45`. The LE link opened, but GATT discovery stalled waiting for a response to the secondary-service query. The patch skips that query only for the Switch 2 Pro and continues discovering the characteristics required for input and vibration. It adapts Martin BTS's [BlueZ patch proposal](https://lore-kernel.gnuweeb.org/linux-bluetooth/20260403085555.23871-2-martinbts@gmx.net/T/).
+
+If you use that Bazzite build, verify the package with `rpm -qf /usr/libexec/bluetooth/bluetoothd`. From the project root, build the binary using Podman, `curl`, `rpm2cpio` and `cpio`. The container keeps the Terra patches and adds the controller fix. Run the commands in order and continue after each step succeeds.
+
+```bash
+work=$(mktemp -d)
+curl -fL 'https://repos.fyralabs.com/terra45-extras-source/terra-bluez-0%3A5.87%2B1.git8750129efca8-2.fc45.src.rpm' -o "$work/terra-bluez.src.rpm"
+mkdir -p "$work/rpmbuild/SOURCES" "$work/rpmbuild/SPECS"
+rpm2cpio "$work/terra-bluez.src.rpm" |
+    (cd "$work/rpmbuild/SOURCES" && cpio -id --quiet)
+cp Linux/bluez-bazzite/*.patch "$work/rpmbuild/SOURCES/"
+cp Linux/bluez-bazzite/terra-bluez.spec "$work/rpmbuild/SPECS/"
+podman run --rm -v "$work:/work:Z" registry.fedoraproject.org/fedora:45 bash -ec '
+    spec=/work/rpmbuild/SPECS/terra-bluez.spec
+    dnf -y install rpm-build dnf5-plugins gcc
+    dnf -y builddep "$spec"
+    rpmbuild -bb --define "_topdir /work/rpmbuild" "$spec"
+'
+mkdir "$work/extracted"
+rpm2cpio "$work"/rpmbuild/RPMS/x86_64/terra-bluez-5*.rpm |
+    (cd "$work/extracted" && cpio -id --quiet './usr/libexec/bluetooth/bluetoothd')
+install -m 0755 "$work/extracted/usr/libexec/bluetooth/bluetoothd" Linux/bluez-bazzite/bluetoothd-switch2-v2
+```
+
+Install the binary once. The script configures the existing Bluetooth service to load it at boot and preserves SELinux labeling. Reboot after installation.
+
+```bash
+sudo bash Linux/bluez-bazzite/bluez-switch2-arranque.sh instalar
+```
+
+To return to the image's BlueZ, run the same command with `quitar` and reboot. To check which binary Bazzite loads after boot, run `systemctl show bluetooth -p ExecStart`. With the patch active it should show `/usr/local/libexec/bluetoothd-switch2`.
+
+### Create a desktop shortcut
+
+On KDE, run this from the project root after creating `.venv`. The shortcut opens the app in a terminal. If you move the project, recreate the shortcut from its new location.
+
+```bash
+desktop=$(xdg-user-dir DESKTOP)
+launcher="$desktop/Switch 2 Pro Bluetooth Adapter.desktop"
+cat > "$launcher" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Switch 2 Pro Bluetooth Adapter
+Exec="$PWD/.venv/bin/python" "$PWD/Linux/switch2_pro_bluetooth_adapter.py"
+Path=$PWD
+Icon=input-gaming
+Terminal=true
+EOF
+chmod +x "$launcher"
+```
+
 ### Connect the controller and test it in Steam
 
-1. Enable Bluetooth and disconnect the controller's USB cable. From the project root, run `.venv/bin/python Linux/switch2_pro_bluetooth_adapter.py` as your regular user.
+1. Enable Bluetooth and disconnect the controller's USB cable. Open the desktop shortcut, or run `.venv/bin/python Linux/switch2_pro_bluetooth_adapter.py` from the project root as your regular user.
 2. The first time you use this Bluetooth adapter, hold **SYNC** until the lights flash. Press **HOME** on later connections. If your adapter is named `hci1`, add `--adapter hci1`.
-3. When the console says the controller is connected, open **Steam → Settings → Controller** and test the Xbox 360 controller. Enable Steam Input for the game if needed.
+3. When the console says the controller is connected, open **Steam → Settings → Controller** and test the Xbox 360 controller's buttons, sticks and vibration. The physical B button maps to A in Steam. Enable Steam Input for the game if needed.
 4. Keep Nintendo Switch 2 Pro Controller Bluetooth Adapter Windows-Linux open while playing. Press **Ctrl+C** to quit and remove the virtual controller.
 
 On Bluetooth link loss, the adapter releases the controls and scans again while keeping the virtual Xbox 360 device available. Press **HOME** if the controller is asleep.
-
-### Check Bluetooth latency
-
-If LB/RB feels uneven in Steam, run `sudo btmon` while reconnecting and check the interval in **LE Connection Complete** and **LE Connection Update Complete** events. As an optional system setting, set `MinConnectionInterval=12`, `MaxConnectionInterval=12` and `ConnectionLatency=0` under `[LE]` in `/etc/bluetooth/main.conf`. This requests a 15 ms interval through the BlueZ defaults. Save your previous values first, then restart Bluetooth and reconnect the controller. The setting affects other new BLE links, and per-device parameters can override these defaults. [BlueZ configuration reference](https://github.com/bluez/bluez/blob/master/src/main.conf)

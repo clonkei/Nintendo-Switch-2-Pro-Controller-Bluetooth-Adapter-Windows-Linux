@@ -22,6 +22,7 @@ STICK_CENTER = 2048
 STICK_DEAD_ZONE = 120
 # Allow full movement before the stick reaches the limits of the raw range.
 LEFT_STICK_FULL_TILT = 1750
+LEFT_STICK_DOWN_FULL_TILT = 1450
 
 
 def scale_left_stick(raw_x, raw_y):
@@ -32,8 +33,11 @@ def scale_left_stick(raw_x, raw_y):
     if radius <= STICK_DEAD_ZONE:
         return 0, 0
 
-    magnitude = min(radius, LEFT_STICK_FULL_TILT) - STICK_DEAD_ZONE
-    scale = magnitude * 32767 / ((LEFT_STICK_FULL_TILT - STICK_DEAD_ZONE) * radius)
+    # The measured physical range is shorter toward the bottom of the stick gate.
+    downward = max(0, -y) / radius
+    full_tilt = LEFT_STICK_FULL_TILT - downward * (LEFT_STICK_FULL_TILT - LEFT_STICK_DOWN_FULL_TILT)
+    magnitude = min(radius, full_tilt) - STICK_DEAD_ZONE
+    scale = magnitude * 32767 / ((full_tilt - STICK_DEAD_ZONE) * radius)
     return round(x * scale), round(y * scale)
 
 

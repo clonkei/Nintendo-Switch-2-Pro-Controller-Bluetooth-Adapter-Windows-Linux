@@ -46,18 +46,20 @@ class Rumble:
             for event in self.device.read():
                 if event.type == e.EV_UINPUT and event.code == e.UI_FF_UPLOAD:
                     upload = self.device.begin_upload(event.value)
-                    effect = upload.effect
-                    if effect.type == e.FF_RUMBLE:
-                        motors = effect.u.ff_rumble_effect
-                        self.effects[effect.id] = (
-                            motors.strong_magnitude, motors.weak_magnitude,
-                            effect.replay.delay / 1000, effect.replay.length / 1000,
-                        )
-                        upload.retval = 0
-                        self.changed.set()
-                    else:
-                        upload.retval = -errno.EINVAL
-                    self.device.end_upload(upload)
+                    upload.retval = -errno.EINVAL
+                    try:
+                        effect = upload.effect
+                        if effect.type == e.FF_RUMBLE:
+                            motors = effect.u.ff_rumble_effect
+                            replay = effect.ff_replay
+                            self.effects[effect.id] = (
+                                motors.strong_magnitude, motors.weak_magnitude,
+                                replay.delay / 1000, replay.length / 1000,
+                            )
+                            upload.retval = 0
+                            self.changed.set()
+                    finally:
+                        self.device.end_upload(upload)
                 elif event.type == e.EV_UINPUT and event.code == e.UI_FF_ERASE:
                     erase = self.device.begin_erase(event.value)
                     self.stop(erase.effect_id)

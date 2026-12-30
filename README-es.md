@@ -58,7 +58,7 @@ La vibración con el mando físico está confirmada en Steam con el perfil Ninte
 
 ## Linux
 
-**Estado: No testeado.** La versión de Linux se incluye en la publicación, pero queda pendiente probar la conexión, la detección en Steam y la vibración con un mando físico en Linux.
+**Verificado en Bazzite.** Steam recibió botones y palancas del mando Xbox 360 virtual y se confirmó la vibración del mando físico con el parche de BlueZ y el manejo de efectos de evdev de esta versión.
 
 Necesitas un PC con Bluetooth LE, BlueZ 5.55 o posterior en ejecución, Python 3.11 o posterior y Steam. La versión para Linux está en la carpeta **Linux** y crea un mando virtual con el mapeo de Xbox 360. Los botones, la cruceta, las palancas y los gatillos digitales usan el mismo mapeo que en Windows.
 
@@ -85,18 +85,67 @@ sudo setfacl -m "u:$(id -un):rw" /dev/uinput
 
 Puede que tengas que repetir ese permiso si el sistema vuelve a crear `/dev/uinput`, por ejemplo tras un reinicio.
 
+### Prepara BlueZ en Bazzite
+
+La prueba se hizo en Bazzite estable 45.20261228 x86-64, con un adaptador Intel AX211 y `terra-bluez 5.87+1.git8750129efca8-2.fc45`, incluido en la imagen de Bazzite. El mando abría el enlace LE, pero la detección GATT se quedaba esperando la respuesta a la consulta de servicios secundarios. El parche omite esa consulta solo para el Switch 2 Pro y continúa descubriendo las características necesarias para los botones y la vibración. Se basa en la [propuesta de BlueZ](https://lore-kernel.gnuweeb.org/linux-bluetooth/20260403085555.23871-2-martinbts@gmx.net/T/) de Martin BTS.
+
+Si usas esa compilación de Bazzite, comprueba el paquete con `rpm -qf /usr/libexec/bluetooth/bluetoothd`. Desde la raíz del proyecto, construye el binario con Podman, `curl`, `rpm2cpio` y `cpio`. El contenedor conserva los parches de Terra y añade el del mando. Ejecuta los comandos en orden y continúa solo si el paso anterior termina correctamente.
+
+```bash
+work=$(mktemp -d)
+curl -fL 'https://repos.fyralabs.com/terra45-extras-source/terra-bluez-0%3A5.87%2B1.git8750129efca8-2.fc45.src.rpm' -o "$work/terra-bluez.src.rpm"
+mkdir -p "$work/rpmbuild/SOURCES" "$work/rpmbuild/SPECS"
+rpm2cpio "$work/terra-bluez.src.rpm" |
+    (cd "$work/rpmbuild/SOURCES" && cpio -id --quiet)
+cp Linux/bluez-bazzite/*.patch "$work/rpmbuild/SOURCES/"
+cp Linux/bluez-bazzite/terra-bluez.spec "$work/rpmbuild/SPECS/"
+podman run --rm -v "$work:/work:Z" registry.fedoraproject.org/fedora:45 bash -ec '
+    spec=/work/rpmbuild/SPECS/terra-bluez.spec
+    dnf -y install rpm-build dnf5-plugins gcc
+    dnf -y builddep "$spec"
+    rpmbuild -bb --define "_topdir /work/rpmbuild" "$spec"
+'
+mkdir "$work/extracted"
+rpm2cpio "$work"/rpmbuild/RPMS/x86_64/terra-bluez-5*.rpm |
+    (cd "$work/extracted" && cpio -id --quiet './usr/libexec/bluetooth/bluetoothd')
+install -m 0755 "$work/extracted/usr/libexec/bluetooth/bluetoothd" Linux/bluez-bazzite/bluetoothd-switch2-v2
+```
+
+Instala el binario una sola vez. El script configura el servicio Bluetooth existente para cargarlo al arrancar y conserva el etiquetado de SELinux. Reinicia el equipo después de instalarlo.
+
+```bash
+sudo bash Linux/bluez-bazzite/bluez-switch2-arranque.sh instalar
+```
+
+Para volver al BlueZ de la imagen, ejecuta el mismo comando con `quitar` y reinicia. Para confirmar qué binario cargó Bazzite después de arrancar, usa `systemctl show bluetooth -p ExecStart`. Con el parche activo debe aparecer `/usr/local/libexec/bluetoothd-switch2`.
+
+### Crea un acceso directo en el Escritorio
+
+En KDE, ejecuta esto desde la raíz del proyecto después de crear `.venv`. El acceso directo abre la aplicación en una terminal. Si mueves el proyecto, vuelve a generar el acceso directo desde la nueva ubicación.
+
+```bash
+desktop=$(xdg-user-dir DESKTOP)
+launcher="$desktop/Switch 2 Pro Bluetooth Adapter.desktop"
+cat > "$launcher" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Switch 2 Pro Bluetooth Adapter
+Exec="$PWD/.venv/bin/python" "$PWD/Linux/switch2_pro_bluetooth_adapter.py"
+Path=$PWD
+Icon=input-gaming
+Terminal=true
+EOF
+chmod +x "$launcher"
+```
+
 ### Conecta el mando y pruébalo en Steam
 
-1. Activa Bluetooth y desenchufa el cable del mando. Desde la raíz del proyecto, ejecuta `.venv/bin/python Linux/switch2_pro_bluetooth_adapter.py` con tu usuario habitual.
+1. Activa Bluetooth y desenchufa el cable del mando. Abre el acceso directo del Escritorio o ejecuta `.venv/bin/python Linux/switch2_pro_bluetooth_adapter.py` desde la raíz del proyecto con tu usuario habitual.
 2. Mantén pulsado **SYNC** hasta que parpadeen las luces la primera vez en este adaptador. Para una conexión posterior, pulsa **HOME**. Si tu adaptador se llama `hci1`, añade `--adapter hci1`.
-3. Cuando aparezca el aviso de conexión, abre **Steam → Parámetros → Mando** y prueba las entradas del mando Xbox 360. Si el juego lo requiere, activa Steam Input para ese juego.
+3. Cuando aparezca el aviso de conexión, abre **Steam → Parámetros → Mando** y prueba los botones, las palancas y la vibración del mando Xbox 360. El B físico corresponde a A en Steam. Si el juego lo requiere, activa Steam Input para ese juego.
 4. Mantén Nintendo Switch 2 Pro Controller Bluetooth Adapter Windows-Linux abierto mientras juegas. Pulsa **Ctrl+C** para terminar y retirar el mando virtual.
 
 Si se pierde el enlace, el adaptador suelta los controles y busca el mando de nuevo sin retirar el dispositivo Xbox 360 virtual. Pulsa **HOME** si el mando está dormido.
-
-### Comprueba la latencia de Bluetooth
-
-Si Steam recibe LB/RB a saltos, usa `sudo btmon` mientras reconectas y consulta el intervalo en los eventos **LE Connection Complete** y **LE Connection Update Complete**. Como ajuste opcional, en la sección `[LE]` de `/etc/bluetooth/main.conf` puedes establecer `MinConnectionInterval=12`, `MaxConnectionInterval=12` y `ConnectionLatency=0`. Esto solicita 15 ms con los valores predeterminados de BlueZ. Guarda los valores previos antes de editar, reinicia el servicio Bluetooth y vuelve a conectar. El ajuste afecta a otras conexiones BLE nuevas, y los parámetros específicos de un dispositivo pueden prevalecer. [Configuración de referencia de BlueZ](https://github.com/bluez/bluez/blob/master/src/main.conf)
 
 ## Guía para tocar el código
 

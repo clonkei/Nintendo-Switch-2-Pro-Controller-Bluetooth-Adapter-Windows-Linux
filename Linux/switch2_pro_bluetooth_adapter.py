@@ -1,6 +1,7 @@
 import argparse
 import asyncio
 import sys
+from contextlib import AsyncExitStack
 from pathlib import Path
 
 from button_output import ButtonOutput, NEUTRAL_REPORT
@@ -15,6 +16,7 @@ INPUT = "ab7de9be-89fe-49ad-828f-118f09df7fd2"
 COMMAND = "649d4ac9-8eb7-4e6c-af44-1ea54fe5f005"
 RESPONSE = "c765a961-d9d8-4d36-a20a-5315b111836a"
 TIMEOUT = 12
+CONNECT_TIMEOUT = 30
 INPUT_SILENCE = 1
 RECONNECT_DELAY = 2
 
@@ -53,9 +55,13 @@ async def find_controller(adapter, address):
     from bleak import BleakScanner
 
     found = asyncio.get_running_loop().create_future()
+    registered_elsewhere = False
 
     def detect(device, advertisement):
+        nonlocal registered_elsewhere
         host = advertised_host(advertisement.manufacturer_data.get(0x0553, b""))
+        if host is not None and host not in (0, address):
+            registered_elsewhere = True
         if not found.done() and host in (0, address):
             found.set_result((device, host == 0))
 
@@ -64,7 +70,45 @@ async def find_controller(adapter, address):
             async with BleakScanner(detect, bluez={"adapter": adapter}):
                 return await found
     except TimeoutError as error:
-        raise TimeoutError(text("Controller not found. Move it closer to the PC and hold SYNC.", "No se encontró el mando. Acércalo al PC y mantén pulsado SYNC.")) from error
+        if registered_elsewhere:
+            raise TimeoutError(text(
+                f"A controller registered to another adapter was detected. Hold SYNC to register it with {adapter}.",
+                f"Se detectó un mando vinculado a otro adaptador. Mantén pulsado SYNC para vincularlo con {adapter}.",
+            )) from error
+        raise TimeoutError(text(
+            f"No compatible controller was found on {adapter}. Move it closer and hold SYNC until the lights flash.",
+            f"No se encontró un mando compatible en {adapter}. Acércalo y mantén pulsado SYNC hasta que parpadeen las luces.",
+        )) from error
+
+
+async def prefer_le(device):
+    """Select LE on BlueZ devices that expose a choice of transport."""
+    from dbus_fast import BusType, Message, MessageType, Variant
+    from dbus_fast.aio import MessageBus
+
+    details = device.details
+    bearer = details["props"].get("PreferredBearer")
+    if bearer is None or bearer == "le":
+        return
+
+    async with asyncio.timeout(TIMEOUT):
+        bus = await MessageBus(bus_type=BusType.SYSTEM).connect()
+        try:
+            response = await bus.call(Message(
+                destination="org.bluez",
+                path=details["path"],
+                interface="org.freedesktop.DBus.Properties",
+                member="Set",
+                signature="ssv",
+                body=["org.bluez.Device1", "PreferredBearer", Variant("s", "le")],
+            ))
+        finally:
+            bus.disconnect()
+
+    if response.message_type == MessageType.ERROR:
+        detail = response.body[0] if response.body else response.error_name
+        print(text(f"BlueZ could not select Bluetooth LE ({detail}).",
+                   f"BlueZ no pudo seleccionar Bluetooth LE ({detail})."), file=sys.stderr)
 
 
 async def relay(device, address, pair, controller, rumble):
@@ -109,7 +153,21 @@ async def relay(device, address, pair, controller, rumble):
         output.receive(parse_report(data))
         input_changed.set()
 
-    async with BleakClient(device, timeout=TIMEOUT, disconnected_callback=disconnected) as client:
+    print(text("Controller detected. Opening the Bluetooth link.",
+               "Mando detectado. Abriendo el enlace Bluetooth."), flush=True)
+    await prefer_le(device)
+    async with AsyncExitStack() as connection:
+        try:
+            client = await connection.enter_async_context(
+                BleakClient(device, timeout=CONNECT_TIMEOUT, disconnected_callback=disconnected)
+            )
+        except TimeoutError as error:
+            raise TimeoutError(text(
+                f"BlueZ did not complete the Bluetooth connection and GATT discovery within {CONNECT_TIMEOUT} seconds.",
+                f"BlueZ no completó la conexión Bluetooth y la detección de servicios GATT en {CONNECT_TIMEOUT} segundos.",
+            )) from error
+        print(text("Bluetooth link open. Initializing the controller.",
+                   "Enlace Bluetooth abierto. Inicializando el mando."), flush=True)
         def receive_response(_characteristic, data):
             if pending is None or len(data) < 8:
                 return
@@ -144,6 +202,8 @@ async def relay(device, address, pair, controller, rumble):
             await client.start_notify(INPUT, receive_input)
             await write(INITIALIZE, b"\x01\x00")
         if pair:
+            print(text("Registering the controller with this adapter.",
+                       "Vinculando el mando con este adaptador."), flush=True)
             await register(address, send)
         await send(0x0C, 2, b"\x03\x00\x00\x00")
         await send(0x0C, 4, b"\x03\x00\x00\x00")
@@ -156,10 +216,18 @@ async def relay(device, address, pair, controller, rumble):
             print(text("Could not set the controller's player light.", "No se pudo fijar la luz de jugador del mando."), file=sys.stderr)
 
         async with rumble.relay(client):
+            print(text("Waiting for the first input report. Press a button on the controller.",
+                       "Esperando el primer informe de entrada. Pulsa un botón del mando."), flush=True)
             active = True
             try:
-                async with asyncio.timeout(TIMEOUT):
-                    await input_changed.wait()
+                try:
+                    async with asyncio.timeout(TIMEOUT):
+                        await input_changed.wait()
+                except TimeoutError as error:
+                    raise TimeoutError(text(
+                        "The Bluetooth link opened, but the controller sent no valid input reports.",
+                        "Se abrió el enlace Bluetooth, pero no se recibieron informes de entrada válidos.",
+                    )) from error
                 if not completed.done():
                     print(text("Controller connected. Open Steam → Settings → Controller.", "Mando conectado. Abre Steam → Parámetros → Mando."), flush=True)
 
@@ -200,15 +268,16 @@ async def run(adapter):
     try:
         address = await local_address(adapter)
         with open_controller() as virtual_device, Rumble(virtual_device) as rumble:
-            print(text("Unplug the controller. Press HOME if already paired, or hold SYNC.",
-                       "Desenchufa el mando. Pulsa HOME si ya está vinculado o mantén pulsado SYNC."), flush=True)
+            print(text(f"Scanning on {adapter}. Unplug the controller. Press HOME if already paired, or hold SYNC.",
+                       f"Buscando en {adapter}. Desenchufa el mando. Pulsa HOME si ya está vinculado o mantén pulsado SYNC."), flush=True)
             controller = VirtualController(virtual_device)
             device, pair = await find_controller(adapter, address)
             while True:
                 try:
                     await relay(device, address, pair, controller, rumble)
                 except (BleakError, TimeoutError) as error:
-                    print(text(f"Bluetooth connection interrupted ({error}).", f"Conexión Bluetooth interrumpida ({error})."), file=sys.stderr)
+                    detail = str(error) or type(error).__name__
+                    print(text(f"Bluetooth connection interrupted ({detail}).", f"Conexión Bluetooth interrumpida ({detail})."), file=sys.stderr)
                 finally:
                     controller.send(NEUTRAL_REPORT)
                     for effect_id in list(rumble.playback):
@@ -219,8 +288,8 @@ async def run(adapter):
                     try:
                         device, pair = await find_controller(adapter, address)
                         break
-                    except TimeoutError:
-                        continue
+                    except TimeoutError as error:
+                        print(error, file=sys.stderr)
     except BleakError as error:
         raise OSError(text(f"Bluetooth error: {error}", f"Error de Bluetooth: {error}")) from error
 
@@ -265,7 +334,7 @@ def start(title):
         parser.error(text("Specify an adapter such as hci0 or hci1.", "Indica un adaptador como hci0 o hci1."))
 
     try:
-        print(text("Virtual controller mode: Xbox 360.", "Modo de mando virtual: Xbox 360."), flush=True)
+        print(text("Selected virtual controller mode: Xbox 360.", "Perfil de mando virtual seleccionado: Xbox 360."), flush=True)
         print(text("Ctrl+C to quit. Ctrl+R to clear preferences and quit.",
                    "Ctrl+C para salir. Ctrl+R para borrar las preferencias y salir."), flush=True)
         reset = asyncio.run(run_with_reset(lambda: run(args.adapter)))
@@ -276,8 +345,8 @@ def start(title):
     except ModuleNotFoundError as error:
         print(text(f"Missing dependency ({error.name}). Install Linux/requirements.txt.",
                    f"Falta una dependencia ({error.name}). Instala Linux/requirements.txt."), file=sys.stderr)
-    except TimeoutError:
-        print(text("The Bluetooth connection timed out.", "La conexión Bluetooth agotó el tiempo de espera."), file=sys.stderr)
+    except TimeoutError as error:
+        print(str(error) or text("The Bluetooth connection timed out.", "La conexión Bluetooth agotó el tiempo de espera."), file=sys.stderr)
     return 1
 
 if __name__ == "__main__":

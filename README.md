@@ -3,7 +3,7 @@
 Connect a Nintendo Switch 2 Pro Controller with Bluetooth and use it on Steam.
 
 - **Windows 11 x64:** Xbox 360 mode via ViGEmBus or Nintendo Switch Pro mode via Vibepollo.
-- **Linux — Not tested:** Xbox 360 mode via BlueZ and uinput. Physical-controller testing in Steam is pending.
+- **Linux:** Xbox 360 mode via BlueZ and uinput. Buttons, sticks and vibration verified in Steam on Bazzite with the BlueZ patch.
 
 ## Installation and usage
 
