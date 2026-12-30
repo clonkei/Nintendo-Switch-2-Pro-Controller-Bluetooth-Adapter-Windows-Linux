@@ -8,7 +8,7 @@ Nintendo Switch 2 Pro Controller Bluetooth Adapter Windows-Linux shows its versi
 
 After the Bluetooth connection is established, Nintendo Switch 2 Pro Controller Bluetooth Adapter Windows-Linux requests a steady player 1 light.
 
-On the first interactive launch, choose **1. Español** or **2. English**. Nintendo Switch 2 Pro Controller Bluetooth Adapter Windows-Linux remembers your selection. Press **Ctrl+R** while the app console is active to clear your preferences and quit. The console will ask you to restart Nintendo Switch 2 Pro Controller Bluetooth Adapter Windows-Linux to configure it again.
+On the first interactive launch , choose **1. Español** or **2. English**. Nintendo Switch 2 Pro Controller Bluetooth Adapter Windows-Linux remembers your selection. Press **Ctrl+R** while the app console is active to clear your preferences and quit. The console will ask you to restart Nintendo Switch 2 Pro Controller Bluetooth Adapter Windows-Linux to configure it again.
 
 ## Windows 11 
 
