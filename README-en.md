@@ -10,7 +10,7 @@ After the Bluetooth connection is established, Nintendo Switch 2 Pro Controller 
 
 On the first interactive launch, choose **1. Español** or **2. English**. Nintendo Switch 2 Pro Controller Bluetooth Adapter Windows-Linux remembers your selection. Press **Ctrl+R** while the app console is active to clear your preferences and quit. The console will ask you to restart Nintendo Switch 2 Pro Controller Bluetooth Adapter Windows-Linux to configure it again.
 
-## Windows 11
+## Windows 11 
 
 Nintendo Switch 2 Pro Controller Bluetooth Adapter Windows-Linux connects to a Nintendo Switch 2 Pro Controller with Bluetooth. During initial setup, choose **1. Xbox 360 (ViGEmBus)** or **2. Nintendo Switch Pro (Vibepollo)**. Windows remembers your choice. Use `--xbox` or `--nintendo` to override the saved mode for a single launch.
 
